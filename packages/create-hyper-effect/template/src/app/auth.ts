@@ -7,7 +7,7 @@ import { PageRedirect, type PageRequest, type RequestContext, secretFromEnvironm
 
 /* Demo sign-in: any name, no password. The name travels in an HMAC-signed,
    HttpOnly cookie:
-   - Flags read it (`requireUser`), so a signed-out visit goes to /login;
+   - The page's props read it (`requireUser`), so a signed-out visit goes to /login;
    - `principal` binds every session to it, so signing out ends the page.
    A real app verifies its own session or token here instead; keep the same
    three exports. */
@@ -35,7 +35,7 @@ export const signedInUser = (cookies: RequestContext['cookies']): string | undef
 /** For `Hyper.layer`: sessions belong to the signed-in user. */
 export const principal = ({ cookies }: RequestContext) => Effect.succeed(signedInUser(cookies))
 
-/** For Flags: the signed-in user, or a redirect to /login and back. */
+/** For a page's props: the signed-in user, or a redirect to /login and back. */
 export const requireUser = ({ cookies, url }: PageRequest) => {
   const user = signedInUser(cookies)
   return user === undefined

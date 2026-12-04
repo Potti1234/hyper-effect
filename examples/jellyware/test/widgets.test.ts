@@ -1,9 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Schema as S } from 'effect'
-import { Story } from 'foldkit/test'
+import { Effect, Schema as S } from 'effect'
+import { Story } from 'effect/ui/testing'
 
 import { ChartEvent } from '@/app/widgets/chart-contract'
-import * as ChartIsland from '@/app/widgets/chart.client'
+import { Chart, Message } from '@/app/widgets/chart.client'
 import {
   areDates,
   barPath,
@@ -100,42 +100,35 @@ describe('chart island (Story)', () => {
     label: 'Issues done',
     clickable: true,
   }
-  const model = ChartIsland.init(props).model
 
-  it('follows the pointer and the keys, and reports a click on a bar', () => {
-    const geometry = layout({ kind: 'bar', series: props.series, length: 3, stacked: true, width: 640, height: 200, format: String })
-    const third = geometry.margin.left + geometry.band * 2.5
-    Story.story(
-      ChartIsland.update,
-      Story.given(model),
-      Story.message(ChartIsland.Message.MovedPointer({ x: third, y: 100 })),
-      Story.model(next => assert.strictEqual(next.active, 2)),
-      Story.message(ChartIsland.Message.PressedKey({ key: 'ArrowLeft' })),
-      Story.model(next => assert.strictEqual(next.active, 1)),
-      Story.message(ChartIsland.Message.PressedKey({ key: 'Escape' })),
-      Story.model(next => assert.isNull(next.active)),
+  it.effect('follows the pointer and the keys, and reports a click on a bar', () =>
+    Effect.gen(function* () {
+      const geometry = layout({ kind: 'bar', series: props.series, length: 3, stacked: true, width: 640, height: 200, format: String })
+      const third = geometry.margin.left + geometry.band * 2.5
+      const s = yield* Story.make(Chart, props)
+      s.send(Message.MovedPointer({ x: third, y: 100 }))
+      assert.strictEqual(s.model.active, 2)
+      s.send(Message.PressedKey({ key: 'ArrowLeft' }))
+      assert.strictEqual(s.model.active, 1)
+      s.send(Message.PressedKey({ key: 'Escape' }))
+      assert.isTrue(s.model.active === null)
       // The Engineering bar of the third day, near the baseline.
-      Story.message(ChartIsland.Message.ClickedPlot({ x: third, y: geometry.margin.top + geometry.plotHeight - 4 })),
-      Story.Command.expectExact(
-        ChartIsland.Emit({ event: ChartEvent.members[0].make({ index: 2, x: '2026-11-03', series: 'eng' }) }),
-      ),
-      Story.Command.resolve(ChartIsland.Emit, ChartIsland.Message.CompletedEmit()),
+      s.send(Message.ClickedPlot({ x: third, y: geometry.margin.top + geometry.plotHeight - 4 }))
+      s.emitted(ChartEvent.members[0].make({ index: 2, x: '2026-11-03', series: 'eng' }))
       // Hiding a series keeps its colour slot for the others; the last one stays.
-      Story.message(ChartIsland.Message.ClickedLegend({ id: 'des' })),
-      Story.message(ChartIsland.Message.ClickedLegend({ id: 'eng' })),
-      Story.model(next => assert.deepStrictEqual(next.hidden, ['des'])),
-    )
-  })
+      s.send(Message.ClickedLegend({ id: 'des' })).send(Message.ClickedLegend({ id: 'eng' }))
+      assert.deepStrictEqual(s.model.hidden, ['des'])
+    }).pipe(Effect.scoped),
+  )
 
-  it('reports nothing when the page asked for no clicks', () => {
-    Story.story(
-      ChartIsland.update,
-      Story.given(ChartIsland.init({ ...props, clickable: false }).model),
-      Story.message(ChartIsland.Message.ClickedPlot({ x: 300, y: 150 })),
-      Story.Command.expectNone(),
-      Story.model(next => assert.isNotNull(next.active)),
-    )
-  })
+  it.effect('reports nothing when the page asked for no clicks', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Chart, { ...props, clickable: false })
+      s.send(Message.ClickedPlot({ x: 300, y: 150 }))
+      assert.lengthOf(s.current.emitted, 0)
+      assert.isFalse(s.model.active === null)
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('chart island events', () => {

@@ -20,7 +20,8 @@ export default extension(
       const data = yield* ExtensionData
       const workspace = yield* Workspace
       const pages = yield* PageHost
-      yield* pages.mount(Pinned.program, { ...pageOptions, path: Pinned.PATH })
+      // The page's Commands write the extension's table.
+      yield* pages.mount(Pinned.page, { ...pageOptions, path: Pinned.PATH }).pipe(Effect.provide(Pinned.commands))
       const contributions = yield* Contributions
       yield* contributions.nav({ id: 'pins', label: 'Pinned', href: Pinned.PATH, icon: 'pin' })
 

@@ -1,88 +1,75 @@
 import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect, Schema as S } from 'effect'
-import { Command } from 'foldkit'
-import * as FoldkitFile from 'foldkit/file'
-import { defineMessageUnion } from 'foldkit/message'
+import { Command, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import type { Program } from '../src/program'
-import { type Page, openPage, openStream, readUntil, serve } from '../src/testing'
+import { page as makePage } from '../src/page'
+import { nodeOf, openPage, openStream, type Page, payloads, readUntil, serve } from '../src/testing'
 
-/* Uploads: `OnFileChange` and `OnDropFiles` on the server. */
+/* Uploads: an input's `change` and a drop target's `drop` carry web Files;
+   the client posts their batch as multipart. */
 
 const Model = S.Struct({ names: S.Array(S.String), text: S.String })
-type Model = typeof Model.Type
 
-const Message = defineMessageUnion({
-  ChoseFiles: { files: S.Array(FoldkitFile.File) },
+const Message = UiSchema.TaggedEnum({
+  ChoseFiles: { files: S.Array(S.instanceOf(File)) },
   ReadFile: { text: S.String },
   FailedRead: {},
 })
-type Message = typeof Message.Type
-const ClientMessage = S.Union([Message.FailedRead])
 
-// Read with Foldkit's own helper, as a browser app would.
-const ReadText = Command.define('ReadText', {
-  args: { file: FoldkitFile.File },
-  messages: [Message.ReadFile, Message.FailedRead],
-  execute: ({ file }) =>
-    FoldkitFile.readAsText(file).pipe(
-      Effect.map(text => Message.ReadFile({ text })),
-      Effect.orElseSucceed(() => Message.FailedRead()),
+const ReadText = Command.make('ReadText', { args: { file: S.instanceOf(File) } }, ({ file }) =>
+  Effect.tryPromise(() => file.text()).pipe(
+    Effect.match({
+      onSuccess: text => Message.ReadFile({ text }),
+      onFailure: () => Message.FailedRead(),
+    }),
+  ),
+)
+
+const Uploads = Html.component({ name: 'Uploads', model: Model, message: Message }).make({
+  init: () => ({ names: [], text: '' }),
+  update: {
+    ChoseFiles: ($, { files }) => {
+      const next = $.evolve({ names: files.map(file => `${file.name} (${file.type}, ${file.size} B)`) })
+      const first = files[0]
+      return first === undefined ? next : next.run(ReadText.make({ file: first }))
+    },
+    ReadFile: ($, { text }) => $.evolve({ text }),
+    FailedRead: $ => $.evolve({ text: 'failed' }),
+  },
+  view: (h, model) =>
+    h.div.children(
+      h.input
+        .attrs({ id: 'picker', type: 'file' })
+        .on('change', ({ files }) => Message.ChoseFiles({ files })),
+      h.div
+        .attr('id', 'zone')
+        .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
+        .on('drop', ({ files }) => Message.ChoseFiles({ files }))
+        .children('Drop here'),
+      h.ul.children(model.names.map(name => h.li.key(name).children(name))),
+      h.pre.children(model.text),
     ),
 })
 
-const program: Program<Model, Message, typeof ClientMessage.Type> = {
-  name: 'uploads',
-  Model,
-  ClientMessage,
-  flags: () => Effect.void,
-  init: () => ({ model: { names: [], text: '' } }),
-  update: (model, message) => {
-    switch (message._tag) {
-      case 'ChoseFiles':
-        return {
-          model: { ...model, names: message.files.map(file => `${file.name} (${file.type}, ${file.size} B)`) },
-          commands: message.files.slice(0, 1).map(file => ReadText({ file })),
-        }
-      case 'ReadFile':
-        return { model: { ...model, text: message.text } }
-      case 'FailedRead':
-        return { model: { ...model, text: 'failed' } }
-    }
-  },
-  view: (model, h) => ({
-    title: 'uploads',
-    body: h.div(
-      [],
-      [
-        h.input([h.Id('picker'), h.Type('file'), h.OnFileChange(files => Message.ChoseFiles({ files }))]),
-        h.div([h.Id('zone'), h.AllowDrop(), h.OnDropFiles(files => Message.ChoseFiles({ files }))], ['Drop here']),
-        h.ul([], model.names.map(name => h.li([], [name]))),
-        h.pre([], [model.text]),
-      ],
-    ),
-  }),
-}
-
-const server = serve(program, { limits: { maxUploadFiles: 2, maxUploadBytes: 64 * 1024 } })
+const server = serve(makePage({ name: 'uploads', component: Uploads, props: () => Effect.succeed({}) }), {
+  limits: { maxUploadFiles: 2, maxUploadBytes: 64 * 1024 },
+})
 afterAll(() => server.dispose())
 
-const handlerOf = (html: string, event: string) =>
-  html.match(new RegExp(`data-on:${event}="window\\.hyperUpload\\?\\.\\(el, [^,]+, \\{h: '([^']+)'\\}`))?.[1] ?? ''
-
+/** Posts batch `i` as the client does when it carries files: the batch as
+ *  `b`, each file replaced by `{"$file": index}`, the files as `f`. */
 const upload = (
-  page: Page,
-  handlerId: string,
+  page: Pick<Page, 'program' | 'sessionId' | 'cookie'>,
+  message: Readonly<{ n: number; e: string; p: Readonly<Record<string, unknown>> }>,
   files: ReadonlyArray<File>,
-  options: Readonly<{ q?: number; headers?: Readonly<Record<string, string>> }> = {},
+  options: Readonly<{ i?: number; headers?: Readonly<Record<string, string>> }> = {},
 ) => {
   const body = new FormData()
-  body.set('h', handlerId)
-  body.set('q', String(options.q ?? 1))
-  body.set('p', '{}')
+  body.set('b', JSON.stringify({ i: options.i ?? 1, b: [{ ...message, p: { ...message.p, files: files.map((_, index) => ({ $file: index })) } }] }))
   for (const file of files) body.append('f', file, file.name)
   return server.handler(
-    new Request(`http://localhost/_hyper/${page.program}/s/${page.sessionId}/upload`, {
+    new Request(`http://localhost/_hyper/${page.program}/s/${page.sessionId}`, {
       method: 'POST',
       headers: { 'datastar-request': 'true', cookie: page.cookie, ...options.headers },
       body,
@@ -90,59 +77,69 @@ const upload = (
   )
 }
 
+const change = (html: string) => ({ n: nodeOf(html, /id="picker"/), e: 'change', p: payloads.input('C:\\fakepath\\note.txt') })
+const drop = (html: string) => ({
+  n: nodeOf(html, /id="zone"/),
+  e: 'drop',
+  p: { data: {}, x: 1, y: 1, width: 10, height: 10 },
+})
+
 const textFile = (text: string, name = 'note.txt') => new File([text], name, { type: 'text/plain' })
 
 describe('uploads', () => {
-  it('bind file inputs and drop zones to the page script, in event order', async () => {
+  it('mark file inputs and drop targets for the client', async () => {
     const page = await openPage(server.handler)
-    assert.match(page.html, /data-on:change="window\.hyperUpload\?\.\(el, evt\.target\.files, \{h: '[\w-]+\.\w+'\}, \+\+\$_hq, \$_he\)"/)
-    assert.match(page.html, /data-on:drop__prevent="window\.hyperUpload\?\.\(el, evt\.dataTransfer\?\.files, /)
-    assert.include(page.html, 'data-on:dragover__prevent')
+    assert.match(page.html, /<input id="picker" type="file" data-eui-n="\d+" data-eui-on="\{&quot;change&quot;:\{\}\}"/)
+    assert.match(page.html, /<div id="zone" data-eui-n="\d+" data-eui-on="[^"]*&quot;drop&quot;:\{[^"]*Files/)
   })
 
-  it('reach update as web Files that Foldkit helpers can read', async () => {
+  it('reach update as web Files a Command can read', async () => {
     const page = await openPage(server.handler)
-    const response = await upload(page, handlerOf(page.html, 'change'), [textFile('hello from a file')])
+    const response = await upload(page, change(page.html), [textFile('hello from a file')])
     assert.strictEqual(response.status, 204)
-    const stream = await openStream(server.handler, page)
-    const text = await readUntil(stream, 'hello from a file')
+    const text = await readUntil(await openStream(server.handler, page), 'hello from a file')
     assert.include(text, 'note.txt (text/plain, 17 B)')
     assert.include(text, 'hello from a file')
   })
 
   it('work for dropped files too', async () => {
     const page = await openPage(server.handler)
-    const response = await upload(page, handlerOf(page.html, 'drop__prevent'), [textFile('dropped', 'drop.txt')])
+    const response = await upload(page, drop(page.html), [textFile('dropped', 'drop.txt')])
     assert.strictEqual(response.status, 204)
     assert.include(await readUntil(await openStream(server.handler, page), 'dropped</pre>'), 'drop.txt')
   })
 
   it('are refused beyond the limits, and from anyone but the page owner', async () => {
     const page = await openPage(server.handler)
-    const handlerId = handlerOf(page.html, 'change')
+    const message = change(page.html)
     const three = [textFile('a', 'a.txt'), textFile('b', 'b.txt'), textFile('c', 'c.txt')]
-    assert.strictEqual((await upload(page, handlerId, three)).status, 413)
+    assert.strictEqual((await upload(page, message, three)).status, 413)
     const huge = new File([new Uint8Array(128 * 1024)], 'huge.bin')
-    assert.include([400, 413], (await upload(page, handlerId, [huge])).status)
+    assert.include([400, 413], (await upload(page, message, [huge])).status)
     const stranger = await openPage(server.handler)
-    assert.strictEqual((await upload({ ...page, cookie: stranger.cookie }, handlerId, [textFile('x')])).status, 403)
+    assert.strictEqual((await upload({ ...page, cookie: stranger.cookie }, message, [textFile('x')])).status, 403)
     assert.strictEqual(
-      (await upload(page, handlerId, [textFile('x')], { headers: { 'datastar-request': 'false' } })).status,
+      (await upload(page, message, [textFile('x')], { headers: { 'datastar-request': 'false' } })).status,
       403,
     )
     assert.strictEqual(
-      (await upload(page, handlerId, [textFile('x')], { headers: { origin: 'https://evil.example' } })).status,
+      (await upload(page, message, [textFile('x')], { headers: { origin: 'https://evil.example' } })).status,
       403,
     )
   })
-})
 
-describe('the server FileReader', () => {
-  it('reads text, data URLs and bytes the way Foldkit expects', async () => {
-    const file = new File(['hi'], 'hi.txt', { type: 'text/plain' })
-    assert.strictEqual(await Effect.runPromise(FoldkitFile.readAsText(file)), 'hi')
-    assert.strictEqual(await Effect.runPromise(FoldkitFile.readAsDataUrl(file)), 'data:text/plain;base64,aGk=')
-    const bytes = await Effect.runPromise(FoldkitFile.readAsArrayBuffer(file))
-    assert.deepStrictEqual([...new Uint8Array(bytes)], [104, 105])
+  it('refuse a batch that names a file it does not carry', async () => {
+    const page = await openPage(server.handler)
+    const body = new FormData()
+    body.set('b', JSON.stringify({ i: 1, b: [{ ...change(page.html), p: { ...change(page.html).p, files: [{ $file: 3 }] } }] }))
+    body.append('f', textFile('x'), 'x.txt')
+    const response = await server.handler(
+      new Request(`http://localhost/_hyper/${page.program}/s/${page.sessionId}`, {
+        method: 'POST',
+        headers: { 'datastar-request': 'true', cookie: page.cookie },
+        body,
+      }),
+    )
+    assert.strictEqual(response.status, 400)
   })
 })

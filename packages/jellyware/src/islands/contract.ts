@@ -1,21 +1,23 @@
 import type { Schema } from 'effect'
-import { Port } from 'foldkit'
 
-/* An extension's own browser code: an island, a Foldkit program that runs
-   in a sandboxed frame inside one of its pages. Safe to import on the
+/* An extension's own browser code: an island, an Effect UI component that
+   runs in a sandboxed frame inside one of its pages. Safe to import on the
    server and in the browser.
 
    The contract is two Schemas, as for the app's islands: `Props` go from
    the page to the island (whenever the page renders new ones), `Event`
-   from the island to the page, where they become Messages. Between the
-   page and the frame they travel as `postMessage`s:
+   from the island to the page, where the page's `onEvent` turns them into
+   Messages. Between the page and the frame they travel as `postMessage`s:
 
    page → frame   { type: 'props', props }   the props, encoded as JSON
                   { type: 'theme', dark }     the page's colour scheme
    frame → page   { type: 'ready' }           ready for props
                   { type: 'event', detail }   an event, encoded as JSON
                   { type: 'height', height }  the content's height in px
-                  { type: 'error', message }  the island failed */
+                  { type: 'error', message }  the island failed
+
+   On the page a Mount (host.ts) holds the frame; in the frame `runIsland`
+   (frame.ts) mounts the component. */
 
 export interface IslandSpec<Props, Event> {
   /** Its key in extension.json's `"islands"`. */
@@ -26,14 +28,11 @@ export interface IslandSpec<Props, Event> {
 
 export const defineIsland = <Props, Event>(spec: IslandSpec<Props, Event>): IslandSpec<Props, Event> => spec
 
-/** The ports an island's program declares (`Runtime.makeElement({ ports })`). */
-export const islandPorts = <Props, Event>(spec: IslandSpec<Props, Event>) => ({
-  inbound: { props: Port.inbound(spec.Props) },
-  outbound: { events: Port.outbound(spec.Event) },
-})
+/** Where frames are served; a frame's address must start with it. */
+export const FRAME_PATH = '/_jellyware/islands/'
 
-/** The element that hosts an extension's island in a page. */
-export const HOST_TAG = 'jellyware-island'
+/** The name of the Mount that hosts an extension's island in a page. */
+export const MOUNT_NAME = 'jellyware:island'
 
 /** The highest a frame grows to fit its content. */
 export const MAX_FRAME_HEIGHT = 4000
@@ -72,3 +71,8 @@ export const toFrame = (data: unknown): ToFrame | null => {
   if (data['type'] === 'theme') return { type: 'theme', dark: data['dark'] === true }
   return null
 }
+
+/** Whether `src` is a frame's address on this app: a path under
+ *  `FRAME_PATH`, never another origin (`//host`) or a `..` step. */
+export const isFrameSrc = (src: string): boolean =>
+  src.startsWith(FRAME_PATH) && !src.includes('\\') && !src.split('/').includes('..')

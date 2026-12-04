@@ -14,7 +14,6 @@ import {
   Schema,
   Semaphore,
   Stream,
-  SubscriptionRef,
 } from 'effect'
 import {
   HttpIncomingMessage,
@@ -25,26 +24,13 @@ import {
 } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 
-import {
-  COPY_TEXT,
-  ENDPOINT_SIGNAL,
-  FOCUS,
-  FOCUS_KEY,
-  FRESH_VALUE,
-  KEYS,
-  INPUT_HANDLER_ATTRIBUTE,
-  PENDING_INPUTS,
-  SEQUENCE_SIGNAL,
-  UPLOAD,
-  UPLOAD_PATH,
-} from './binding.ts'
-import { DISMISS_EVENT, LOCAL, LOCAL_ATTRIBUTE } from './local.ts'
 import * as Compression from './compression.ts'
-import { heartbeat, patchElements, patchSignals, runOnce } from './datastar.ts'
+import { CLIENT_PATH, clientBundle, clientFile, type ClientFile, type ClientOptions, DEFAULT_ENTRY } from './client-build.ts'
+import { heartbeat, runOnce } from './datastar.ts'
 import { DATASTAR_INTEGRITY, DATASTAR_SOURCE, DATASTAR_VERSION } from './datastar-bundle.ts'
 import * as Metrics from './metrics.ts'
-import { matchPath, type PageRequest, type Program } from './program.ts'
-import { sameDeps } from './deps.ts'
+import { matchPath, type Page, type PageRequest, type PageServices } from './page.ts'
+import type * as RemoteHost from './remote-host.ts'
 import * as Security from './security.ts'
 import * as Session from './session.ts'
 
@@ -54,7 +40,7 @@ export type RequestContext = Pick<PageRequest, 'cookies' | 'headers' | 'visitorI
 export type Options<R = never> = Readonly<{
   /** Path pattern of the page, such as `/incidents/:id`. Defaults to `/`. */
   path?: string
-  /** More patterns the same program serves. With the program's
+  /** More patterns the same page serves. With the page's
    *  `onUrlChange`, the page moves between all of them within one session
    *  (links are taken on mousedown, back and forward work); each is also a
    *  page of its own. */
@@ -67,17 +53,24 @@ export type Options<R = never> = Readonly<{
   prefetch?: ReadonlyArray<string>
   /** URL patterns (as `prefetch`, such as `/*`) of other hyper-effect pages
    *  this page moves to without a page load: a link to one (outside this
-   *  program's own paths) fetches that page and puts its body in place of
+   *  page's own paths) fetches that page and puts its body in place of
    *  this one's, keeping the stylesheets and scripts already loaded; the new
    *  page starts its session as on a load, and this page's stream ends with
    *  its body. A page that is not a hyper-effect page, or fails, is loaded
    *  as usual. Back and forward move the same way. For apps whose pages
-   *  share a frame (a sidebar) across programs. */
+   *  share a frame (a sidebar) across pages. */
   softNavigation?: ReadonlyArray<string>
   /** Stylesheets linked from the page head. */
   stylesheets?: ReadonlyArray<string>
-  /** Module scripts loaded by the page, such as an islands bundle. */
+  /** More module scripts loaded by the page. */
   scripts?: ReadonlyArray<string>
+  /** The page's client bundle: hyper-effect's client with the kit modules
+   *  and mounts the app's pages use, built with esbuild when the server
+   *  starts (see `client-build.ts`). The entry imports them and calls
+   *  `start` from `@hyper-effect/core/client`. By default every kit
+   *  component's mounts are in it. `{ path }` loads a client built and
+   *  served elsewhere instead. */
+  client?: ClientOptions
   /** Datastar client bundle. By default the page loads the bundle shipped
    *  with hyper-effect from the app's own origin
    *  (`/_hyper/datastar-<version>.js`), so no third-party script runs. */
@@ -92,7 +85,7 @@ export type Options<R = never> = Readonly<{
    *  cookie, or undefined for nobody. A session is bound to the principal of
    *  the request that opened it. A later stream or event acting for anyone
    *  else (logged out, switched accounts) closes the session and reloads the
-   *  page, so Flags decide again. */
+   *  page, so `props` decides again. */
   principal?: (request: RequestContext) => Effect.Effect<string | undefined, never, R>
   /** The page's Content-Security-Policy. On by default, with a per-response
    *  nonce for hyper-effect's inline script and style and the page's
@@ -119,15 +112,13 @@ export type Options<R = never> = Readonly<{
   snapshotTtl?: Duration.Input
   /** Answer an event only once its effect is in the snapshot store (the
    *  default). A process that fails then loses no event its page was told
-   *  about: the page retries unanswered events, and the process taking over
-   *  restores the session with all of them. Events arriving together share
-   *  one store write. With false, an event is answered once applied and the
+   *  about: the process taking over restores the session with all of them. With false, an event is answered once applied and the
    *  snapshot follows a quiet second later: fewer store writes, but a
    *  failing process loses up to a second of events. */
   durableEvents?: boolean
   /** Compress event streams (gzip), with one compressor per stream flushed
-   *  after every patch, so each patch is encoded against the earlier ones:
-   *  Dispatch's 5.9 kB region patches travel as about 160 bytes. Off by
+   *  after every patch, so each patch is encoded against the earlier ones.
+   *  Off by
    *  default: it keeps about 165 kB per open page, and under a large fan-out
    *  patches leave a little later (see docs/performance.md). Worth it on the
    *  internet, where bytes cost time; a proxy may compress instead. */
@@ -138,8 +129,10 @@ export type Options<R = never> = Readonly<{
 /** Abuse limits. A session belongs to the browser that opened the page; these
  *  bound what one browser, or one session, can cost the server. */
 export type Limits = Readonly<{
-  /** Largest event body accepted. */
+  /** Largest event body accepted (a batch of events, without files). */
   maxBodyBytes: number
+  /** Most events one batch may carry. */
+  maxBatchEvents: number
   /** Sustained events per second per session, and the burst above it. */
   eventsPerSecond: number
   eventBurst: number
@@ -150,28 +143,25 @@ export type Limits = Readonly<{
   /** A page whose stream never connects (a crawler, a prefetch) is dropped
    *  after this, instead of after the idle timeout. */
   unconnectedTimeout: Duration.Input
-  /** Unsent input values one event may carry. */
-  maxPendingInputs: number
   /** Sustained pages per second per client address, and the burst above
    *  it. Counts page GETs and sessions recreated after a restart, the two
-   *  requests that run Flags. */
+   *  requests that run `props`. */
   pagesPerSecond: number
   pageBurst: number
-  /** Largest upload body (all files of one `OnFileChange`/`OnDropFiles`),
-   *  and the most files it may carry. Uploads count as events for the rate
-   *  limit. */
+  /** Largest batch with files (an input's `change`, a `drop`, a `paste`),
+   *  and the most files it may carry. */
   maxUploadBytes: number
   maxUploadFiles: number
 }>
 
 const DEFAULT_LIMITS: Limits = {
-  maxBodyBytes: 16 * 1024,
+  maxBodyBytes: 64 * 1024,
+  maxBatchEvents: 64,
   eventsPerSecond: 20,
   eventBurst: 40,
   sessionsPerVisitor: 16,
   maxSessions: 20_000,
   unconnectedTimeout: '30 seconds',
-  maxPendingInputs: 32,
   pagesPerSecond: 5,
   pageBurst: 50,
   maxUploadBytes: 10 * 1024 * 1024,
@@ -191,15 +181,6 @@ let datastarGzip: Uint8Array | undefined
 const servingDatastar = new WeakSet<object>()
 
 const CONTROL_ID = 'hyper-control'
-/** Signal carrying browser effects of forwarded Commands. */
-const ACTIONS_SIGNAL = '_hc'
-const RUN_ACTIONS = 'hyperRunActions'
-/** The stylesheet URLs of `StylesheetChanges`, as JSON. */
-const STYLES_SIGNAL = '_hs'
-const SET_STYLES = 'hyperStyles'
-/** Signal carrying the intake position of each render (local effects). */
-const APPLIED_SIGNAL = '_ha'
-const APPLIED = 'hyperApplied'
 const NAVIGATE_PATH = '/nav'
 const NAVIGATE = 'hyperNavigate'
 const VISITOR_COOKIE = 'hyper-visitor'
@@ -220,548 +201,9 @@ const NODE = /^[a-z0-9]{1,16}$/
 export const nodeOfPath = (path: string): string | undefined =>
   path.match(/^\/_hyper\/[^/]+\/s\/([a-z0-9]{1,16})\.[0-9a-f-]{36}(?:[/?]|$)/)?.[1]
 
-/* Page script.
-   - Records values typed into client-owned inputs until their debounced post
-     goes out; every event post takes them along (see `binding.post`). A
-     value that arrives with a change event alone becomes an input event.
-   - Marks elements whose event request is in flight with `aria-busy` and the
-     document with `data-hyper-pending`, from Datastar's fetch lifecycle
-     events. The session stream (the control element) does not count. */
-const CLIENT_SCRIPT = `(() => {
-  const unsent = new Set()
-  const flushed = new WeakMap()
-  const announced = new WeakMap()
-  document.addEventListener('input', event => {
-    if (!event.target?.hasAttribute?.('${INPUT_HANDLER_ATTRIBUTE}')) return
-    unsent.add(event.target)
-    announced.set(event.target, event.target.value)
-  }, true)
-  // Some fills (password managers, older autofill) set the value and fire
-  // only change: announce it as the input it is.
-  document.addEventListener('change', event => {
-    const el = event.target
-    if (el?.hasAttribute?.('${INPUT_HANDLER_ATTRIBUTE}') && announced.get(el) !== el.value) {
-      el.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-  }, true)
-  window.${PENDING_INPUTS} = () => {
-    const values = {}
-    for (const el of unsent) {
-      values[el.getAttribute('${INPUT_HANDLER_ATTRIBUTE}')] = el.value
-      flushed.set(el, { value: el.value, at: Date.now() })
-    }
-    unsent.clear()
-    return values
-  }
-  window.${FRESH_VALUE} = el => {
-    unsent.delete(el)
-    const last = flushed.get(el)
-    return !(last && last.value === el.value && Date.now() - last.at < 1000)
-  }
-  const literals = new Map()
-  const literal = encoded => {
-    if (!literals.has(encoded)) {
-      const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-      literals.set(encoded, JSON.parse(new TextDecoder().decode(bytes)))
-    }
-    return literals.get(encoded)
-  }
-  const focusSoon = (selector, tries = 10) => {
-    const target = document.querySelector(selector)
-    if (target) target.focus()
-    else if (tries > 0) requestAnimationFrame(() => focusSoon(selector, tries - 1))
-  }
-  window.${FOCUS} = encoded => requestAnimationFrame(() => focusSoon(literal(encoded)))
-  window.${FOCUS_KEY} = (evt, encoded) => {
-    const selector = literal(encoded)[evt.key]
-    if (selector === undefined) return false
-    evt.preventDefault()
-    requestAnimationFrame(() => focusSoon(selector))
-    return true
-  }
-  window.${COPY_TEXT} = (evt, encoded) => {
-    evt.clipboardData?.setData('text/plain', literal(encoded))
-    evt.preventDefault()
-  }
-  // A forwarded focus arrives a round trip after the user acted. It moves
-  // focus unless the user has moved it since: focus is still where it was
-  // when they acted (the clicked button, the input they typed in), or
-  // nowhere, or already inside the target's widget.
-  const WIDGET = '[role="tablist"],[role="group"],[role="menu"],[role="menubar"],[role="listbox"],[role="grid"],[role="radiogroup"],[role="toolbar"],[role="tree"]'
-  let focusAtAction = null
-  const focusIfStillThere = (selector, tries = 10) => {
-    const target = document.querySelector(selector)
-    if (!target) {
-      if (tries > 0) requestAnimationFrame(() => focusIfStillThere(selector, tries - 1))
-      return
-    }
-    const active = document.activeElement
-    const widget = target.closest(WIDGET) ?? target.parentElement
-    const moved = active && active !== document.body && active !== focusAtAction && !widget?.contains(active)
-    if (!moved) target.focus()
-  }
-  // Dialogs, as Foldkit UI's Dom.showDialog: the rest of the page is inert
-  // and scroll is locked while one is open, Escape on the topmost becomes a
-  // cancelable cancel event, Tab stays inside, and focus returns on close.
-  // Morphs remove the inert marks (the server's markup has none), so they
-  // are put back after every patch.
-  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),[contenteditable="true"]'
-  const focusables = root => [...root.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length > 0)
-  const dialogs = new Map()
-  let dialogStack = []
-  const topDialog = () => dialogStack[dialogStack.length - 1]
-  const isolate = () => {
-    for (const el of document.querySelectorAll('[data-hyper-inert]')) { el.inert = false; el.removeAttribute('data-hyper-inert') }
-    dialogStack = dialogStack.filter(id => document.getElementById(id))
-    const top = dialogStack.length === 0 ? null : document.getElementById(topDialog())
-    document.documentElement.style.overflow = top ? 'hidden' : ''
-    for (let node = top; node && node !== document.body && node.parentElement; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling !== node && !sibling.inert && !/^(SCRIPT|STYLE|LINK)$/.test(sibling.tagName)) {
-          sibling.inert = true
-          sibling.setAttribute('data-hyper-inert', '')
-        }
-      }
-    }
-  }
-  // Focus can move into a dialog before showDialog runs (the opening render),
-  // so remember the last element focused outside any dialog to return to.
-  let outsideFocus = null
-  document.addEventListener('focusin', evt => {
-    if (evt.target instanceof HTMLElement && !evt.target.closest('dialog')) outsideFocus = evt.target
-  })
-  const showDialog = (el, focusSelector) => {
-    if (!(el instanceof HTMLDialogElement) || !el.id) return false
-    el.style.position = 'fixed'
-    el.style.inset = '0'
-    if (!el.open) el.show()
-    if (dialogs.has(el.id)) { isolate(); return true }
-    const active = document.activeElement
-    const onKey = evt => {
-      const current = document.getElementById(el.id)
-      if (!current?.open || topDialog() !== el.id) return
-      if (evt.key === 'Escape') {
-        if (evt.defaultPrevented) return
-        evt.preventDefault()
-        current.dispatchEvent(new CustomEvent('cancel', { cancelable: true }))
-      } else if (evt.key === 'Tab') {
-        const inside = focusables(current)
-        if (inside.length === 0) { evt.preventDefault(); current.focus(); return }
-        if (evt.shiftKey && document.activeElement === inside[0]) { evt.preventDefault(); inside[inside.length - 1].focus() }
-        else if (!evt.shiftKey && document.activeElement === inside[inside.length - 1]) { evt.preventDefault(); inside[0].focus() }
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    dialogs.set(el.id, { onKey, returnFocus: active instanceof HTMLElement && active !== document.body && !el.contains(active) ? active : outsideFocus })
-    dialogStack = [...dialogStack.filter(id => id !== el.id), el.id]
-    isolate()
-    const requested = focusSelector ? el.querySelector(focusSelector) : null
-    ;(requested ?? focusables(el)[0] ?? el).focus()
-    return true
-  }
-  const releaseDialog = id => {
-    const held = dialogs.get(id)
-    if (!held) return false
-    document.removeEventListener('keydown', held.onKey)
-    dialogs.delete(id)
-    dialogStack = dialogStack.filter(other => other !== id)
-    isolate()
-    const target = held.returnFocus?.isConnected ? held.returnFocus : held.returnFocus?.id ? document.getElementById(held.returnFocus.id) : null
-    target?.focus()
-    return true
-  }
-  const closeDialog = el => {
-    if (!(el instanceof HTMLDialogElement)) return false
-    if (el.open) el.close()
-    releaseDialog(el.id)
-    return true
-  }
-  // Local effects (local.ts): applied at once, then re-applied after every
-  // morph until the server's intake position passes the event's sequence
-  // number, so a render made before the event cannot undo them.
-  const pendingLocal = []
-  const setVisible = (target, isOpen) => {
-    target.hidden = !isOpen
-    target.setAttribute('data-state', isOpen ? 'open' : 'closed')
-    if (target.id) {
-      for (const trigger of document.querySelectorAll('[aria-controls="' + CSS.escape(target.id) + '"]')) {
-        trigger.setAttribute('aria-expanded', String(isOpen))
-      }
-    }
-  }
-  const applyLocal = op => {
-    const target = (op.id && document.getElementById(op.id)) || op.target
-    if (op.kind === 'visible' && target) setVisible(target, op.isOpen)
-    else if (op.kind === 'dialog' && target) op.isOpen ? showDialog(target, op.focus) : closeDialog(target)
-    else if (op.kind === 'select') {
-      const within = document.querySelector(op.within)
-      if (within) for (const item of within.querySelectorAll(op.items)) item.setAttribute(op.attribute, String(item.id === op.selected))
-    }
-  }
-  const elementOf = (selector, el) => selector === ':scope' ? el : document.querySelector(selector)
-  const runLocal = (effects, el, sequence) => {
-    const ops = []
-    let selectedId = ''
-    for (const effect of effects) {
-      const shown = effect.show ?? effect.hide ?? effect.toggle
-      if (shown !== undefined) {
-        const target = elementOf(shown, el)
-        if (target) ops.push({ kind: 'visible', target, id: target.id, isOpen: effect.show !== undefined || (effect.toggle !== undefined && target.hidden) })
-      } else if (effect.showDialog !== undefined || effect.closeDialog !== undefined) {
-        const target = elementOf(effect.showDialog ?? effect.closeDialog, el)
-        if (target) ops.push({ kind: 'dialog', target, id: target.id, isOpen: effect.showDialog !== undefined, focus: effect.focus })
-      } else if (effect.focus !== undefined) {
-        const target = elementOf(effect.focus, el)
-        requestAnimationFrame(() => target?.focus())
-      } else if (effect.select !== undefined) {
-        const { within, by, scroll } = effect.select
-        const attribute = effect.select.attribute ?? 'data-selected'
-        const items = effect.select.items ?? '[' + attribute + ']'
-        const list = [...(document.querySelector(within)?.querySelectorAll(items) ?? [])]
-        if (list.length === 0) continue
-        const index = list.findIndex(item => item.getAttribute(attribute) === 'true')
-        const next = list[index === -1 ? (by > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, index + by))]
-        selectedId = next.id
-        ops.push({ kind: 'select', within, items, attribute, selected: next.id })
-        if (scroll !== false) next.scrollIntoView({ block: 'nearest' })
-      }
-    }
-    for (const op of ops) applyLocal(op)
-    if (ops.length > 0) pendingLocal.push({ sequence, ops })
-    return selectedId
-  }
-  window.${LOCAL} = (el, evt, sequence) => {
-    let effects
-    try { effects = JSON.parse(el.getAttribute('${LOCAL_ATTRIBUTE}') ?? '{}')[evt.type] } catch { return }
-    if (Array.isArray(effects)) runLocal(effects, el, sequence)
-  }
-  window.${APPLIED} = json => {
-    if (!json) return
-    const { p } = JSON.parse(json)
-    if (typeof p === 'number') {
-      for (let index = pendingLocal.length - 1; index >= 0; index -= 1) {
-        if (pendingLocal[index].sequence < p) pendingLocal.splice(index, 1)
-      }
-    }
-    for (const entry of pendingLocal) for (const op of entry.ops) applyLocal(op)
-    isolate()
-  }
-  // Escape or a click outside a shown panel with dismiss effects dispatches
-  // the dismiss event on it; its binding hides it locally and tells the server.
-  const dismiss = outside => {
-    for (const panel of document.querySelectorAll('[${LOCAL_ATTRIBUTE}*="${DISMISS_EVENT}"]')) {
-      if (panel.hidden || panel.closest('[hidden]')) continue
-      if (outside && (panel.contains(outside) || (panel.id && outside.closest?.('[aria-controls="' + CSS.escape(panel.id) + '"]')))) continue
-      panel.dispatchEvent(new CustomEvent('${DISMISS_EVENT}'))
-    }
-  }
-  document.addEventListener('pointerdown', evt => dismiss(evt.target), true)
-  document.addEventListener('keydown', evt => { if (evt.key === 'Escape' && !evt.defaultPrevented) dismiss(null) })
-  // A forwarded Command with replies posts its outcome, unnumbered.
-  const reply = (endpoint, id, outcome) => {
-    if (!id || !endpoint) return
-    fetch(endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'Datastar-Request': 'true', 'Content-Type': 'application/json' }, body: JSON.stringify({ r: id, o: outcome }) })
-      .catch(() => console.warn('hyper-effect: reply failed'))
-  }
-  // Navigation within the session (onUrlChange): links to URLs the program
-  // serves are taken on mousedown (the server starts before the click ends),
-  // the address bar follows on click, and back/forward post the URL again.
-  // Modified clicks, other targets and downloads stay with the browser.
-  const control = () => document.getElementById('${CONTROL_ID}')
-  const inSession = url => {
-    const paths = control()?.getAttribute('data-hyper-paths')
-    if (!paths || url.origin !== location.origin) return false
-    const parts = url.pathname.split('/').filter(part => part !== '')
-    return JSON.parse(paths).some(pattern => {
-      const patternParts = pattern.split('/').filter(part => part !== '')
-      return patternParts.length === parts.length && patternParts.every((part, index) => part.startsWith(':') || part === parts[index])
-    })
-  }
-  const navigateInSession = url => {
-    const endpoint = control()?.getAttribute('data-hyper-endpoint')
-    if (!endpoint) { location.assign(url.href); return }
-    fetch(endpoint + '${NAVIGATE_PATH}', { method: 'POST', credentials: 'same-origin', headers: { 'Datastar-Request': 'true', 'Content-Type': 'application/json' }, body: JSON.stringify({ u: url.pathname + url.search }) })
-      .then(async response => {
-        if (response.status === 204) return
-        const answer = response.status === 200 ? await response.json() : {}
-        location.assign(typeof answer.load === 'string' ? answer.load : url.href)
-      })
-      .catch(() => location.assign(url.href))
-  }
-  // Moving to another program's page without a page load (softNavigation).
-  const softPatterns = () => {
-    try { return JSON.parse(control()?.getAttribute('data-hyper-soft') ?? '[]') } catch { return [] }
-  }
-  // Patterns as speculation rules write them: '*' stands for any text.
-  const matchesPattern = (pattern, path) => {
-    const parts = pattern.split('*')
-    if (parts.length === 1) return path === pattern
-    if (!path.startsWith(parts[0])) return false
-    let at = parts[0].length
-    for (const part of parts.slice(1, -1)) {
-      const found = path.indexOf(part, at)
-      if (found === -1) return false
-      at = found + part.length
-    }
-    const last = parts[parts.length - 1]
-    return path.length - last.length >= at && path.endsWith(last)
-  }
-  const isSoft = url => url.origin === location.origin && softPatterns().some(pattern => matchesPattern(pattern, url.pathname))
-  // A page's head without its style elements (only real tags, and only in
-  // the head: this script's own text mentions them too).
-  // Written in parts, so that this script holds no tag-like text.
-  const STYLE_OPEN = '<' + 'style'
-  const STYLE_CLOSE = '</' + 'style>'
-  const withoutStyles = html => {
-    const bodyAt = html.indexOf('<body')
-    const head = bodyAt === -1 ? html : html.slice(0, bodyAt)
-    let out = ''
-    let at = 0
-    for (;;) {
-      const start = head.indexOf(STYLE_OPEN, at)
-      const next = start === -1 ? '' : head.charAt(start + 6)
-      if (start === -1) break
-      if (next !== ' ' && next !== '>') { out += head.slice(at, start + 6); at = start + 6; continue }
-      const end = head.indexOf(STYLE_CLOSE, start)
-      if (end === -1) break
-      out += head.slice(at, start)
-      at = end + 8
-    }
-    return out + head.slice(at) + (bodyAt === -1 ? '' : html.slice(bodyAt))
-  }
-  let softLoading = null
-  const softLoad = (url, push) => {
-    const loading = {}
-    softLoading = loading
-    fetch(url.href, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
-      .then(async response => {
-        const type = response.headers.get('content-type') ?? ''
-        if (!response.ok || !type.includes('text/html') || new URL(response.url).origin !== location.origin) throw new Error('not a page')
-        // Without its style elements: their nonce is not this document's,
-        // and this page has the same client styles already.
-        const next = new DOMParser().parseFromString(withoutStyles(await response.text()), 'text/html')
-        if (!next.getElementById('${CONTROL_ID}')) throw new Error('not a hyper-effect page')
-        if (softLoading !== loading) return
-        // Its stylesheets first, so the new body never shows unstyled.
-        const sheets = [...next.querySelectorAll('link[rel="stylesheet"]')].filter(link => !document.querySelector('link[rel="stylesheet"][href="' + CSS.escape(link.getAttribute('href') ?? '') + '"]'))
-        await Promise.all(sheets.map(link => new Promise(resolve => { const copy = document.createElement('link'); copy.rel = 'stylesheet'; copy.href = link.getAttribute('href') ?? ''; copy.onload = copy.onerror = resolve; document.head.append(copy) })))
-        for (const script of next.querySelectorAll('script[type="module"][src]')) {
-          const src = script.getAttribute('src') ?? ''
-          if (!document.querySelector('script[src="' + CSS.escape(src) + '"]')) { const copy = document.createElement('script'); copy.type = 'module'; copy.src = src; document.head.append(copy) }
-        }
-        if (softLoading !== loading) return
-        const target = new URL(response.url)
-        if (push) history.pushState(null, '', target.pathname + target.search + url.hash)
-        document.title = next.title
-        // The old body goes, with its control element and its stream.
-        document.body.replaceChildren(...[...next.body.childNodes].map(node => document.adoptNode(node)))
-        window.scrollTo(0, 0)
-      })
-      .catch(() => { if (softLoading === loading) location.assign(url.href) })
-  }
-  const linkOf = evt => {
-    if (evt.button !== 0 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || evt.defaultPrevented) return null
-    const anchor = evt.target instanceof Element ? evt.target.closest('a[href]') : null
-    if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.hasAttribute('data-hyper-reload')) return null
-    const url = new URL(anchor.href, location.href)
-    return inSession(url) ? url : null
-  }
-  let pressedLink = null
-  document.addEventListener('mousedown', evt => {
-    const url = linkOf(evt)
-    pressedLink = url && url.href !== location.href ? url : null
-    if (pressedLink) navigateInSession(pressedLink)
-  })
-  document.addEventListener('click', evt => {
-    const url = linkOf(evt)
-    if (!url) {
-      // A link to another program's page that moves without a page load.
-      if (evt.button !== 0 || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey || evt.defaultPrevented) return
-      const anchor = evt.target instanceof Element ? evt.target.closest('a[href]') : null
-      if (!anchor || (anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download') || anchor.hasAttribute('data-hyper-reload')) return
-      const other = new URL(anchor.href, location.href)
-      if (other.href === location.href || !isSoft(other)) return
-      evt.preventDefault()
-      softLoad(other, true)
-      return
-    }
-    evt.preventDefault()
-    if (url.href !== location.href) {
-      history.pushState(null, '', url.href)
-      if (pressedLink?.href !== url.href) navigateInSession(url)
-    }
-    pressedLink = null
-  })
-  // Pressed but dragged away: the page stays where the address bar is.
-  document.addEventListener('dragstart', () => {
-    if (pressedLink) { pressedLink = null; navigateInSession(new URL(location.href)) }
-  })
-  window.addEventListener('popstate', () => {
-    const url = new URL(location.href)
-    if (inSession(url)) navigateInSession(url)
-    else if (isSoft(url)) softLoad(url, false)
-    else location.reload()
-  })
-  // A page restored from the back/forward cache has lost its stream, and the
-  // session may be gone; load it again rather than show a dead page.
-  window.addEventListener('pageshow', evt => { if (evt.persisted) location.reload() })
-  const sameOrigin = url => { try { return new URL(url, location.href).origin === location.origin } catch { return false } }
-  let lastActions = ''
-  // StylesheetChanges: load the new stylesheets, then take the old ones out,
-  // so the page never shows without styles.
-  let lastStyles = ''
-  window.${SET_STYLES} = json => {
-    if (!json || json === lastStyles) return
-    lastStyles = json
-    const hrefs = JSON.parse(json)
-    const old = [...document.querySelectorAll('link[data-hyper-style]')]
-    if (hrefs.length === old.length && hrefs.every((href, i) => old[i].getAttribute('href') === href)) return
-    let waiting = hrefs.length
-    const settle = () => { waiting -= 1; if (waiting <= 0) for (const link of old) link.parentNode?.removeChild(link) }
-    if (waiting === 0) settle()
-    for (const href of hrefs) {
-      const link = document.createElement('link')
-      link.rel = 'stylesheet'
-      link.href = href
-      link.setAttribute('data-hyper-style', '')
-      link.addEventListener('load', settle)
-      link.addEventListener('error', settle)
-      document.head.appendChild(link)
-    }
-  }
-  window.${RUN_ACTIONS} = (json, endpoint) => {
-    if (!json || json === lastActions) return
-    lastActions = json
-    for (const action of JSON.parse(json).actions) {
-      if (action.focus) focusIfStillThere(action.focus)
-      if (action.scrollIntoView) document.querySelector(action.scrollIntoView)?.scrollIntoView({ block: 'nearest' })
-      if (action.replaceUrl && sameOrigin(action.replaceUrl)) history.replaceState(history.state, '', action.replaceUrl)
-      if (action.pushUrl && sameOrigin(action.pushUrl)) history.pushState(null, '', action.pushUrl)
-      if (action.load && sameOrigin(action.load)) {
-        const url = new URL(action.load, location.href)
-        if (inSession(url)) { history.pushState(null, '', url.href); navigateInSession(url) } else location.assign(url.href)
-      }
-      if (action.click) document.querySelector(action.click)?.click()
-      if (action.showDialog) reply(endpoint, action.reply, showDialog(document.querySelector(action.showDialog), action.focus) ? 'ok' : 'failed')
-      if (action.closeDialog) { closeDialog(document.querySelector(action.closeDialog)); reply(endpoint, action.reply, 'ok') }
-      if (action.releaseDialog) { releaseDialog(action.releaseDialog); reply(endpoint, action.reply, 'ok') }
-    }
-  }
-  // Key bindings (keys.ts): the host element carries the table; matching
-  // follows Foldkit's Subscription.keyBindings, so the page posts only the
-  // Message of a binding that matched.
-  const APPLE = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
-  const MODIFIER_KEYS = ['alt', 'altgraph', 'capslock', 'control', 'fn', 'fnlock', 'hyper', 'meta', 'numlock', 'os', 'scrolllock', 'shift', 'super', 'symbol', 'symbollock']
-  const sequences = new WeakMap()
-  const normalizeKey = key => key === ' ' ? ' ' : String(key).trim().toLowerCase()
-  const isEditable = evt => evt.composedPath().some(target =>
-    target instanceof HTMLElement && (/^(input|textarea|select)$/i.test(target.tagName) || target.isContentEditable))
-  const pressMatches = (press, evt) => {
-    const [key, control, meta, alt, shift, mod] = press
-    return key === normalizeKey(evt.key) && alt === evt.altKey && shift === evt.shiftKey &&
-      (control || (mod && !APPLE)) === evt.ctrlKey && (meta || (mod && APPLE)) === evt.metaKey
-  }
-  const keyTables = new Map()
-  const keyTable = encoded => {
-    if (!keyTables.has(encoded)) {
-      const table = JSON.parse(encoded)
-      for (const binding of table.b) {
-        const [, field, value] = /^([mh]): '([^']*)'$/.exec(binding.x) ?? []
-        binding.x = field === undefined ? {} : { [field]: value }
-      }
-      keyTables.clear()
-      keyTables.set(encoded, table)
-    }
-    return keyTables.get(encoded)
-  }
-  window.${KEYS} = (evt, el, sequence) => {
-    const table = keyTable(el.getAttribute('data-hyper-keys') ?? '{"t":1000,"b":[]}')
-    const state = sequences.get(el)
-    const clear = () => { if (state) clearTimeout(state.timer); sequences.delete(el) }
-    const remember = (bindings, count) => {
-      clear()
-      sequences.set(el, { bindings, count, timer: setTimeout(() => sequences.delete(el), table.t) })
-    }
-    if (evt.defaultPrevented || evt.isComposing) { clear(); return undefined }
-    if (MODIFIER_KEYS.includes(normalizeKey(evt.key))) return undefined
-    if (evt.repeat && state) return undefined
-    const typing = isEditable(evt)
-    const allowed = binding => !typing || binding.w
-    const emit = binding => {
-      clear()
-      if (binding.d) evt.preventDefault()
-      const targetId = document.activeElement?.id ?? ''
-      const selectedId = binding.l ? runLocal(binding.l, el, sequence) : ''
-      return binding.v ? { ...binding.x, x: [targetId, selectedId] } : binding.x
-    }
-    const fresh = () => {
-      const single = table.b.find(binding => binding.p.length === 1 && allowed(binding) &&
-        (!evt.repeat || binding.r) && pressMatches(binding.p[0], evt))
-      if (single) return emit(single)
-      if (evt.repeat) return undefined
-      const begun = table.b.filter(binding => binding.p.length > 1 && allowed(binding) && pressMatches(binding.p[0], evt))
-      if (begun.length > 0) {
-        remember(begun, 1)
-        if (begun[0].d) evt.preventDefault()
-      }
-      return undefined
-    }
-    if (!state) return fresh()
-    const next = state.bindings.filter(binding => allowed(binding) &&
-      binding.p[state.count] !== undefined && pressMatches(binding.p[state.count], evt))
-    if (next.length === 0) { clear(); return fresh() }
-    const done = next.find(binding => binding.p.length === state.count + 1)
-    if (done) return emit(done)
-    remember(next, state.count + 1)
-    if (next[0].d) evt.preventDefault()
-    return undefined
-  }
-  window.${NAVIGATE} = encoded => encoded ? location.assign(literal(encoded)) : location.reload()
-  const busy = new Map()
-  let pending = 0
-  const started = el => {
-    focusAtAction = document.activeElement
-    pending += 1
-    busy.set(el, (busy.get(el) ?? 0) + 1)
-    el.setAttribute('aria-busy', 'true')
-    document.documentElement.toggleAttribute('data-hyper-pending', true)
-  }
-  const finished = el => {
-    pending = Math.max(0, pending - 1)
-    const count = (busy.get(el) ?? 1) - 1
-    if (count > 0) busy.set(el, count)
-    else { busy.delete(el); el.removeAttribute('aria-busy') }
-    document.documentElement.toggleAttribute('data-hyper-pending', pending > 0)
-  }
-  document.addEventListener('datastar-fetch', event => {
-    const { type, el } = event.detail
-    if (!(el instanceof Element) || el.id === '${CONTROL_ID}') return
-    if (type === 'started') started(el)
-    else if (type === 'finished') finished(el)
-  })
-  // Files go up as multipart, with the event's sequence number and the
-  // unsent input values, like every other event. A 200 answer is a
-  // navigation (the session ended): reload, as Datastar would.
-  window.${UPLOAD} = (el, files, handler, sequence, endpoint) => {
-    const body = new FormData()
-    body.set('h', handler.h)
-    body.set('q', String(sequence))
-    body.set('p', JSON.stringify(window.${PENDING_INPUTS}?.() ?? {}))
-    for (const file of files ?? []) body.append('f', file, file.name)
-    if (el instanceof HTMLInputElement) el.value = ''
-    started(el)
-    fetch(endpoint + '${UPLOAD_PATH}', { method: 'POST', body, headers: { 'Datastar-Request': 'true' }, credentials: 'same-origin' })
-      .then(response => {
-        if (response.status === 200) location.reload()
-        else if (!response.ok) console.warn('hyper-effect: upload refused (' + response.status + ')')
-      })
-      .catch(() => console.warn('hyper-effect: upload failed'))
-      .finally(() => finished(el))
-  }
-})()`
-
-/* A thin progress bar while any event is in flight; it only appears when the
-   server is slower than 150 ms, so fast interactions do not flicker. */
+/* A thin progress bar while any event is in flight (the client marks the
+   document); it only appears when the server is slower than 150 ms, so
+   fast interactions do not flicker. */
 const CLIENT_STYLE = `
 html[data-hyper-pending] body::before {
   content: ''; position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 9999;
@@ -781,8 +223,8 @@ const escapeAttribute = (value: string): string =>
 const titleTag = (title: string): string =>
   `<title id="${Session.TITLE_ID}">${escapeText(title)}</title>`
 
-type Entry<Model, Message> = {
-  readonly session: Session.Session<Model, Message>
+type Entry<Props> = {
+  readonly session: Session.Session<Props>
   snapshots: Fiber.Fiber<void> | undefined
   /** The browser the session belongs to. */
   readonly visitorId: string
@@ -805,8 +247,8 @@ type Entry<Model, Message> = {
 }
 
 /** How a request for a session this node does not hold turns out. */
-type Restored<Model, Message> =
-  | Readonly<{ _tag: 'Restored'; entry: Entry<Model, Message> }>
+type Restored<Props> =
+  | Readonly<{ _tag: 'Restored'; entry: Entry<Props> }>
   | Readonly<{ _tag: 'Refused' }>
   /** Held here, but for another browser. */
   | Readonly<{ _tag: 'Forbidden' }>
@@ -815,11 +257,32 @@ type Restored<Model, Message> =
 
 const refused = { _tag: 'Refused' } as const
 
-const decodePayload = Schema.decodeUnknownEffect(Session.EventPayload)
+/** A batch of events as the client posts it. Each message is checked
+ *  against its event's payload shape in the session (`payloads.ts`). */
+const BatchJson = Schema.Struct({
+  i: Schema.Int.check(Schema.isGreaterThan(0)),
+  b: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+})
+const decodeBatch = Schema.decodeUnknownEffect(BatchJson)
+const decodeBatchString = Schema.decodeUnknownEffect(Schema.fromJsonString(BatchJson))
 const decodeNavigation = Schema.decodeUnknownEffect(Schema.Struct({ u: Schema.String }))
-const decodePendingInputs = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
-)
+
+/** Puts the files of a multipart batch back where the client took them
+ *  out (`{"$file": index}`). An index that names no file is an error. */
+const withFiles = (value: unknown, files: ReadonlyArray<File>): unknown => {
+  if (Array.isArray(value)) return value.map(item => withFiles(item, files))
+  if (typeof value !== 'object' || value === null) return value
+  const record = value as Record<string, unknown>
+  const index = record['$file']
+  if (typeof index === 'number' && Object.keys(record).length === 1) {
+    const file = files[index]
+    if (file === undefined) throw new Error('hyper-effect: a batch names a file it does not carry')
+    return file
+  }
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(record)) out[key] = withFiles(item, files)
+  return out
+}
 
 const notFound = HttpServerResponse.text(
   '<!doctype html><title>Not found</title><h1>Not found</h1>',
@@ -833,9 +296,9 @@ const refuse = (status: number) => HttpServerResponse.empty({ status })
  *  `X-Accel-Buffering: no` turns that off for this response alone. */
 const STREAM_HEADERS = { 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }
 
-/** Answers a stream or event request with a navigation instead: the page
- *  goes to `location`, or reloads without one. The location travels as a
- *  base64url literal, never inside the expression itself. */
+/** Answers a stream request with a navigation instead: the page goes to
+ *  `location`, or reloads without one. The location travels as a base64url
+ *  literal, never inside the expression itself. */
 const navigation = (location: string | undefined) =>
   HttpServerResponse.text(
     runOnce(
@@ -846,34 +309,99 @@ const navigation = (location: string | undefined) =>
     { contentType: 'text/event-stream', headers: STREAM_HEADERS },
   )
 
+/** Answers an event post with a navigation: the client reloads, or loads
+ *  `location`. */
+const eventNavigation = (location: string | undefined) =>
+  HttpServerResponse.jsonUnsafe(location === undefined ? {} : { load: location })
+
+/** A morph as SSE: a `datastar-eui-patch` event, which the client merges
+ *  with the attributes the browser set (see client `mergePatch`) before
+ *  Datastar morphs it in. Without a selector, top-level elements are
+ *  matched by id. */
+const euiPatch = (html: string, selector?: string): string =>
+  'event: datastar-eui-patch\n' +
+  (selector === undefined ? '' : `data: selector ${selector}\n`) +
+  html
+    .split('\n')
+    .map(line => `data: elements ${line}`)
+    .join('\n') +
+  '\n\n'
+
+/** A flush as SSE: morphs, attribute lists, then commands, title, page
+ *  commands and the ack in one `datastar-eui-commands` event. */
+const flushEvents = (flush: RemoteHost.Flush): string => {
+  let out = ''
+  for (const patch of flush.patches) out += euiPatch(patch.html, patch.selector)
+  if (flush.attributes.length > 0) out += `event: datastar-eui-attrs\ndata: attrs ${JSON.stringify(flush.attributes)}\n\n`
+  out += `event: datastar-eui-commands\ndata: ack ${flush.ack}\n`
+  if (flush.commands.length > 0) out += `data: commands ${JSON.stringify(flush.commands)}\n`
+  if (flush.page.length > 0) out += `data: page ${JSON.stringify(flush.page)}\n`
+  if (flush.title !== undefined) out += `data: title ${JSON.stringify(flush.title)}\n`
+  return out + '\n'
+}
+
 const secretList = (
   secret: Security.Secret | ReadonlyArray<Security.Secret>,
 ): ReadonlyArray<Security.Secret> =>
   typeof secret === 'string' || Redacted.isRedacted(secret) ? [secret] : secret
 
-/** Serves a program: the page itself (plain SSR, works without JavaScript),
- *  the session's SSE stream that Datastar opens on load, and the event
- *  endpoint the page's `data-on:*` bindings post to.
+/** Serves a page: the page itself (rendered on the server, works without
+ *  JavaScript), the session's SSE stream that Datastar opens on load, and
+ *  the event endpoint the client posts to.
  *
- *  Sessions are snapshotted to the `KeyValueStore` (Schema-encoded Model), so
- *  after a restart, or on another node with a shared store, the next request
- *  for a session restores it instead of starting over. Without a snapshot the
- *  page's Flags are recomputed from its URL.
+ *  Sessions are snapshotted to the `KeyValueStore` (each component
+ *  instance's Model, Schema-encoded, and the page URL), so after a restart,
+ *  or on another node with a shared store, the next request for a session
+ *  restores it instead of starting over. Without a snapshot the page is
+ *  started again from its URL.
  *
  *  Releasing the layer closes live sessions and completes in-flight and final
  *  snapshot writes before releasing the store. Snapshots remain available for
  *  the next server to restore. */
-export const layer = <Model, Message, ClientMessage extends Message, Flags, R>(
-  program: Program<Model, Message, ClientMessage, Flags, R>,
+export const layer = <Props, R, Events>(
+  page: Page<Props, R, Events>,
   options: Options<R> = {},
 ) => {
-  const routes = pageRoutes(program, options)
+  const routes = pageRoutes(page, options)
   return HttpRouter.use(router =>
     Effect.gen(function* () {
       if ((options.datastarUrl ?? DATASTAR_PATH) === DATASTAR_PATH) yield* serveDatastar(router)
-      yield* router.addAll(yield* routes)
+      yield* router.addAll(withoutServed(router, yield* routes))
     }),
   )
+}
+
+/** Client bundle paths each router serves already: pages of one app share
+ *  their bundle, and a route can be added only once. */
+const servedClients = new WeakMap<object, Set<string>>()
+
+/** Whether `route` is a client bundle, which several pages share. */
+export const isSharedRoute = (route: PageRoute): boolean => String(route.path).startsWith(CLIENT_PREFIX)
+
+const withoutServed = (router: object, routes: ReadonlyArray<PageRoute>): ReadonlyArray<PageRoute> => {
+  let served = servedClients.get(router)
+  if (served === undefined) servedClients.set(router, (served = new Set()))
+  const seen = served
+  return routes.filter(route => {
+    if (!isSharedRoute(route)) return true
+    const path = String(route.path)
+    if (seen.has(path)) return false
+    seen.add(path)
+    return true
+  })
+}
+
+/** `routes` with each shared route once, for a router built from the
+ *  routes of several pages. */
+export const dedupeShared = (routes: ReadonlyArray<PageRoute>): ReadonlyArray<PageRoute> => {
+  const seen = new Set<string>()
+  return routes.filter(route => {
+    if (!isSharedRoute(route)) return true
+    const path = String(route.path)
+    if (seen.has(path)) return false
+    seen.add(path)
+    return true
+  })
 }
 
 /** Ends a page's open streams when the page closes while the server keeps
@@ -925,26 +453,67 @@ export const serveDatastar = (router: HttpRouter.HttpRouter): Effect.Effect<void
     return router.addAll([datastarRoute])
   })
 
+const CLIENT_PREFIX = CLIENT_PATH
+const clientGzip = new WeakMap<ClientFile, Uint8Array>()
+
+/** `GET /_hyper/client/:file`: the files of the client bundles built in
+ *  this process, gzipped when the browser accepts it. Their names carry
+ *  their content hash, so they are cached as immutable. */
+const clientRoute: PageRoute = HttpRouter.route(
+  'GET',
+  /* eslint-disable-next-line @typescript-eslint/consistent-type-assertions */
+  `${CLIENT_PATH}:file` as HttpRouter.PathInput,
+  Effect.gen(function* () {
+    const { file = '' } = yield* HttpRouter.params
+    const found = clientFile(file)
+    if (found === undefined) return notFound
+    const request = yield* HttpServerRequest.HttpServerRequest
+    if (Compression.negotiate(request.headers['accept-encoding']) === 'gzip') {
+      let gzipped = clientGzip.get(found)
+      if (gzipped === undefined) {
+        gzipped = gzipSync(found.source)
+        clientGzip.set(found, gzipped)
+      }
+      return HttpServerResponse.uint8Array(gzipped, {
+        contentType: found.contentType,
+        headers: { ...DATASTAR_HEADERS, 'content-encoding': 'gzip' },
+      })
+    }
+    return HttpServerResponse.uint8Array(found.source, {
+      contentType: found.contentType,
+      headers: DATASTAR_HEADERS,
+    })
+  }),
+)
+
 /** The routes of a page, without adding them to a router: the page itself
- *  (one route per path pattern) and its session endpoints under
- *  `/_hyper/<name>/`. Building them starts the page's bookkeeping in the
- *  current scope; closing that scope closes the page's live sessions and
- *  completes their snapshot writes, as releasing `layer` does.
+ *  (one route per path pattern), its client bundle and its session
+ *  endpoints under `/_hyper/<name>/`. Building them starts the page's
+ *  bookkeeping in the current scope; closing that scope closes the page's
+ *  live sessions and completes their snapshot writes, as releasing `layer`
+ *  does.
  *
  *  `layer` adds them to the app's router once. A `PageHost` adds and removes
  *  them while the server runs. The Datastar bundle is not among them: see
  *  `serveDatastar`. */
-export const pageRoutes = <Model, Message, ClientMessage extends Message, Flags, R>(
-  program: Program<Model, Message, ClientMessage, Flags, R>,
+export const pageRoutes = <Props, R, Events>(
+  page: Page<Props, R, Events>,
   options: Options<R> = {},
-) => Effect.map(servedPage(program, options), page => page.routes)
+) => Effect.map(servedPage(page, options), served => served.routes)
+
+/** The URL of the client bundle a page with these options loads, built in
+ *  this process and served by its pages' routes. For a host that serves
+ *  pages for a process that can't build one: that process passes
+ *  `client: { path }` with this URL. */
+export const clientPath = (options: Pick<Options, 'client' | 'datastarUrl'>): Effect.Effect<string> =>
+  Effect.map(clientBundle(options.client ?? { entry: DEFAULT_ENTRY }, options.datastarUrl ?? DATASTAR_PATH), bundle => bundle.path)
 
 /** A page's routes, and `drain`: closes every live session with a final
  *  snapshot while the page keeps serving, so a session asked for again
  *  starts from that snapshot (here or in a newer version of the page). The
  *  page host drains a page before another takes over its requests. */
-export const servedPage = <Model, Message, ClientMessage extends Message, Flags, R>(
-  program: Program<Model, Message, ClientMessage, Flags, R>,
+export const servedPage = <Props, R, Events>(
+  program: Page<Props, R, Events>,
   options: Options<R> = {},
 ) => {
   if (options.node !== undefined && !NODE.test(options.node)) {
@@ -962,7 +531,8 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             routes.push(HttpRouter.route(method, path, handler))
           }),
       }
-      const services = yield* Effect.context<R>()
+      // PageContext and Navigation come from each session, not the layer.
+      const services = (yield* Effect.context<PageServices<R>>()) as Context.Context<R>
       const lifetime = yield* Effect.scope
       let shuttingDown = false
       const stopped = yield* Deferred.make<void>()
@@ -978,14 +548,13 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           visitorId: Schema.String,
           principal: Schema.NullOr(Schema.String),
           savedAt: Schema.Number,
-          /** The next sequence number the session expected: a restored
-           *  session continues from it, so retried events are not applied
-           *  twice. */
-          position: Schema.optional(Schema.NullOr(Schema.Number)),
-          /** Skipped sequence numbers: a late event among them is applied
-           *  after a restore, not dropped as a repeat. */
-          skipped: Schema.optional(Schema.Array(Schema.Number)),
-          model: Schema.toCodecJson(program.Model),
+          /** The next batch number the session expected: a restored session
+           *  continues from it, so a retried batch is not applied twice. */
+          position: Schema.Number,
+          /** The page's URL (path and query): a restore runs `props` for it. */
+          url: Schema.String,
+          /** Every component instance's Model, encoded, by instance path. */
+          state: Schema.Record(Schema.String, Schema.Unknown),
         }),
       )
       type Snapshot = typeof snapshotJson.Type
@@ -1008,20 +577,17 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
       const trustProxy = options.trustProxy ?? 0
       const csp = options.contentSecurityPolicy ?? {}
 
-      const sessions = new Map<string, Entry<Model, Message>>()
+      const sessions = new Map<string, Entry<Props>>()
       /** Page buckets per client address. */
       const clients = new Map<string, Security.Bucket>()
       Metrics.registerProgram(program.name, () => {
         let connections = 0
-        let handlerTables = 0
-        let regions = 0
+        let instances = 0
         for (const entry of sessions.values()) {
           connections += entry.connections
-          const retained = entry.session.retained()
-          handlerTables += retained.handlerTables
-          regions += retained.regions
+          instances += entry.session.retained().instances
         }
-        return { sessions: sessions.size, connections, handlerTables, regions }
+        return { sessions: sessions.size, connections, handlerTables: instances, regions: 0 }
       })
       const patterns = [options.path ?? '/', ...(options.paths ?? [])]
       const idleTimeout = Duration.toMillis(
@@ -1030,7 +596,9 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
       const datastarUrl = options.datastarUrl ?? DATASTAR_PATH
       const datastarIntegrity =
         options.datastarIntegrity ?? (datastarUrl === DATASTAR_PATH ? DATASTAR_INTEGRITY : undefined)
-      const endpoint = (id: string) => Session.endpointFor(program.name, id)
+      const client = yield* clientBundle(options.client ?? { entry: DEFAULT_ENTRY }, datastarUrl)
+      routes.push(clientRoute)
+      const endpoint = (id: string) => `/_hyper/${program.name}/s/${id}`
 
       const pageRequest = (
         url: URL,
@@ -1099,7 +667,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
       /** Writes the session's snapshot as it is now: every event applied so
        *  far is in it. Writes queue up behind each other; requests made
        *  while one runs share the next. */
-      const saveSnapshot = (entry: Entry<Model, Message>) =>
+      const saveSnapshot = (entry: Entry<Props>) =>
         Effect.suspend(() => {
           const request = (entry.saveRequests += 1)
           return entry.saving.withPermits(1)(
@@ -1107,14 +675,15 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
               if (entry.closed || entry.savedRequests >= request) return Effect.void
               const covered = entry.saveRequests
               const savedAt = Date.now()
-              const { model, position, skipped } = entry.session.applied()
+              const { state, position } = entry.session.snapshot()
+              const url = entry.session.request().url
               return writeSnapshot(entry.session.id, {
                 visitorId: entry.visitorId,
                 principal: entry.principal ?? null,
                 savedAt,
-                position: position ?? null,
-                ...(skipped.length === 0 ? {} : { skipped }),
-                model,
+                position,
+                url: url.pathname + url.search,
+                state,
               }).pipe(
                 Effect.tap(() =>
                   Effect.sync(() => {
@@ -1129,7 +698,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           )
         })
 
-      const close = (id: string, entry: Entry<Model, Message>) =>
+      const close = (id: string, entry: Entry<Props>) =>
         Effect.gen(function* () {
           sessions.delete(id)
           entry.closed = true
@@ -1139,14 +708,30 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           yield* entry.saving.withPermits(1)(store.remove(id).pipe(Effect.ignore))
         })
 
-      /** Closes every live session after writing its final snapshot. */
+      /** Closes every live session and writes its final snapshot. The
+       *  snapshot is taken first (closing unmounts every instance, which
+       *  empties it) and written once the session is closed, so no Command
+       *  still runs while the write is in progress. */
       const drain = Effect.gen(function* () {
         for (const [id, entry] of [...sessions]) {
           if (entry.snapshots !== undefined) yield* Fiber.interrupt(entry.snapshots)
-          yield* entry.session.close
-          yield* saveSnapshot(entry)
-          entry.closed = true
-          sessions.delete(id)
+          yield* entry.saving.withPermits(1)(
+            Effect.gen(function* () {
+              const { state, position } = entry.session.snapshot()
+              const url = entry.session.request().url
+              entry.closed = true
+              sessions.delete(id)
+              yield* entry.session.close
+              yield* writeSnapshot(entry.session.id, {
+                visitorId: entry.visitorId,
+                principal: entry.principal ?? null,
+                savedAt: Date.now(),
+                position,
+                url: url.pathname + url.search,
+                state,
+              }).pipe(Effect.catchCause(cause => Effect.logWarning('Final snapshot failed', cause)))
+            }),
+          )
         }
       })
 
@@ -1169,7 +754,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
         })
 
       const register = (
-        session: Session.Session<Model, Message>,
+        session: Session.Session<Props>,
         visitorId: string,
         principal: string | undefined,
       ) =>
@@ -1179,7 +764,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             return yield* Effect.interrupt
           }
           const now = Date.now()
-          const entry: Entry<Model, Message> = {
+          const entry: Entry<Props> = {
             session,
             snapshots: undefined,
             visitorId,
@@ -1195,26 +780,13 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             closed: false,
             events: Security.fullBucket(limits.eventBurst, now),
           }
-          // Snapshot after changes of the session's own state, when the
-          // program says what that is (else after every change). The intake
-          // position counts as its own: events the page sent must not be
-          // expected again after a restore. Checked right after each update,
-          // so other changes cost no wake-up at all.
-          const snapshotDeps = program.snapshotDeps
+          // Snapshot after any instance's Model changed, after a quiet
+          // second: snapshots trade a little UI state on a crash for far
+          // fewer store writes under load.
           const due = yield* Queue.sliding<void>(1)
-          let own: ReadonlyArray<unknown> | undefined
-          session.onUpdate(model => {
-            if (snapshotDeps !== undefined) {
-              const next = [...snapshotDeps(model), session.applied().position]
-              if (own !== undefined && sameDeps(own, next)) return
-              own = next
-            }
-            Queue.offerUnsafe(due, undefined)
-          })
+          session.onUpdate(() => Queue.offerUnsafe(due, undefined))
           Queue.offerUnsafe(due, undefined)
           entry.snapshots = yield* Stream.fromQueue(due).pipe(
-            // A quiet second, not every change: snapshots trade a little UI state
-            // on a crash for far fewer store writes under load.
             Stream.debounce('1 second'),
             Stream.runForEach(() => saveSnapshot(entry)),
             Effect.forkIn(lifetime),
@@ -1228,36 +800,35 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           return entry
         })
 
-      const start = (id: string, request: PageRequest, principal: string | undefined) =>
-        program.flags(request).pipe(
-          Effect.tap(() => makeRoomFor(request.visitorId)),
-          Effect.flatMap(flags => {
-            const initial = program.init(flags)
-            return Session.make(program, id, {
-              model: initial.model,
-              ...(initial.commands === undefined ? {} : { commands: initial.commands }),
-              firstSequence: 1,
-            })
-          }),
-          Effect.flatMap(session => register(session, request.visitorId, principal)),
-          Effect.provideContext(services),
-        )
-
-      /** A prefetch: the page as `start` would render it, without
-       *  registering a session or running init's Commands. */
-      const preview = (id: string, request: PageRequest) =>
-        program.flags(request).pipe(
-          Effect.flatMap(flags =>
-            Session.make(program, id, { model: program.init(flags).model, firstSequence: 1 }),
+      const sessionOf = (
+        id: string,
+        request: PageRequest,
+        restored?: Readonly<{ state: Session.State; position: number }>,
+      ) =>
+        program.props(request).pipe(
+          Effect.flatMap(props =>
+            Session.make(program.component, id, {
+              props,
+              request,
+              ...(restored === undefined ? {} : { state: restored.state, position: restored.position }),
+              ...(program.onEvent === undefined ? {} : { onEvent: program.onEvent as never }),
+            }),
           ),
-          Effect.flatMap(session => session.render.pipe(Effect.orDie, Effect.ensuring(session.close))),
           Effect.provideContext(services),
         )
 
-      const notifyConnection = (entry: Entry<Model, Message>, isConnected: boolean) =>
-        program.onConnectionChange === undefined
-          ? Effect.void
-          : entry.session.dispatch(program.onConnectionChange(isConnected))
+      const start = (id: string, request: PageRequest, principal: string | undefined) =>
+        makeRoomFor(request.visitorId).pipe(
+          Effect.andThen(sessionOf(id, request)),
+          Effect.flatMap(session => register(session, request.visitorId, principal)),
+        )
+
+      /** A prefetch: the page rendered once, without a session. */
+      const preview = (request: PageRequest) =>
+        program.props(request).pipe(
+          Effect.flatMap(props => Session.preview(program.component, props, request)),
+          Effect.provideContext(services),
+        )
 
       /** A session this node does not hold: restore its snapshot, or start
        *  over from the page URL when there is none. A snapshot of another
@@ -1275,21 +846,19 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           const snapshot = yield* readSnapshot(id)
           if (Option.isSome(snapshot)) {
             if (snapshot.value.visitorId !== visitorId) return refused
+            const page = pageRequest(new URL(snapshot.value.url, 'http://localhost'), visitorId, request)
+            if (Option.isNone(page)) return refused
             yield* makeRoomFor(visitorId)
-            const position = snapshot.value.position
-            const entry = yield* Session.make(program, id, {
-              model: snapshot.value.model,
-              ...(position === undefined || position === null ? {} : { firstSequence: position }),
-              ...(snapshot.value.skipped === undefined ? {} : { skipped: snapshot.value.skipped }),
-            }).pipe(
-              Effect.flatMap(session =>
-                register(session, visitorId, snapshot.value.principal ?? undefined),
+            return yield* sessionOf(id, page.value, snapshot.value).pipe(
+              Effect.flatMap(session => register(session, visitorId, snapshot.value.principal ?? undefined)),
+              Effect.map(entry => ({ _tag: 'Restored', entry }) as const),
+              Effect.catchTag('PageRedirect', ({ location }) =>
+                Effect.succeed({ _tag: 'Navigate', location } as const),
               ),
-              Effect.provideContext(services),
+              Effect.catchTag('PageNotFound', () =>
+                Effect.succeed({ _tag: 'Navigate', location: undefined } as const),
+              ),
             )
-            // The snapshot may say "connected"; nobody is until a stream opens.
-            yield* notifyConnection(entry, false)
-            return { _tag: 'Restored', entry } as const
           }
           const page = Option.flatMap(pageUrl, url => pageRequest(url, visitorId, request))
           if (Option.isNone(page)) return refused
@@ -1313,7 +882,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
         pageUrl: Option.Option<URL>,
         visitorId: string,
         principal: string | undefined,
-      ): Effect.Effect<Restored<Model, Message>> => {
+      ): Effect.Effect<Restored<Props>> => {
         const known = sessions.get(id)
         if (known === undefined) return restore(id, request, pageUrl, visitorId, principal)
         return Effect.succeed(
@@ -1337,7 +906,12 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             }),
       })
 
-      const page = (rendered: Session.Rendered, id: string, url: URL, nonce: string): string => {
+      const page = (
+        rendered: Readonly<{ html: string; title: string }>,
+        id: string,
+        url: URL,
+        nonce: string,
+      ): string => {
         const pageUrl = encodeURIComponent(url.pathname + url.search)
         const integrity =
           datastarIntegrity === undefined
@@ -1354,8 +928,8 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             href => `<link rel="stylesheet" href="${escapeAttribute(href)}" data-hyper-style>`,
           ),
           `<style nonce="${nonce}">${CLIENT_STYLE}</style>`,
-          `<script nonce="${nonce}">${CLIENT_SCRIPT}</script>`,
           `<script type="module" nonce="${nonce}" src="${escapeAttribute(datastarUrl)}"${integrity}></script>`,
+          `<script type="module" nonce="${nonce}" src="${escapeAttribute(client.path)}"></script>`,
           ...(options.prefetch === undefined || options.prefetch.length === 0
             ? []
             : [
@@ -1368,7 +942,9 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           ),
           '</head>',
           '<body>',
-          `<div hidden id="${CONTROL_ID}" data-signals:${SEQUENCE_SIGNAL}="0" data-signals:${ENDPOINT_SIGNAL}="'${endpoint(id)}'" data-signals:${ACTIONS_SIGNAL}="''" data-signals:${APPLIED_SIGNAL}="''" data-signals:${STYLES_SIGNAL}="''" data-effect="window.${APPLIED}?.($${APPLIED_SIGNAL}); window.${RUN_ACTIONS}?.($${ACTIONS_SIGNAL}, $${ENDPOINT_SIGNAL}); window.${SET_STYLES}?.($${STYLES_SIGNAL})" data-init="@get('${endpoint(id)}/stream?u=${pageUrl}', {requestCancellation: 'cleanup'})" data-hyper-endpoint="${endpoint(id)}"${
+          // The client opens the stream once it has started (`data-hyper-stream`),
+          // so an open stream means the page's events are handled.
+          `<div hidden id="${CONTROL_ID}" data-hyper-stream="${escapeAttribute(`${endpoint(id)}/stream?u=${pageUrl}`)}" data-hyper-endpoint="${endpoint(id)}"${
             program.onUrlChange === undefined ? '' : ` data-hyper-paths="${escapeAttribute(JSON.stringify(patterns))}"`
           }${
             options.softNavigation === undefined || options.softNavigation.length === 0 ? '' : ` data-hyper-soft="${escapeAttribute(JSON.stringify(options.softNavigation))}"`
@@ -1378,6 +954,9 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           '</html>',
         ].join('\n')
       }
+
+      /** Lets the renderer finish the work a start or an event scheduled. */
+      const settled = Effect.promise(() => new Promise<void>(resolve => setImmediate(resolve)))
 
       for (const pattern of patterns) {
       yield* route.add(
@@ -1417,7 +996,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           const purpose = request.headers['sec-purpose'] ?? request.headers['purpose'] ?? ''
           if (/prefetch/i.test(purpose)) {
             const id = newSessionId()
-            const previewed = yield* preview(id, matched.value).pipe(
+            const previewed = yield* preview(matched.value).pipe(
               Effect.map(rendered => ({ _tag: 'Rendered', rendered }) as const),
               Effect.catchTag('PageNotFound', () => Effect.succeed({ _tag: 'NotFound' } as const)),
               Effect.catchTag('PageRedirect', ({ location, status }) =>
@@ -1454,13 +1033,15 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
             )
           }
           const entry = started.entry
-          const rendered = yield* entry.session.render
+          // The first render and what init started synchronously.
+          yield* settled
           const nonce = Security.makeNonce()
           return withVisitor(
-            // The page names a live session and starts its events at 1; a copy
-            // reloaded from the HTTP cache (history navigation) would replay
-            // sequence numbers the session has already applied.
-            HttpServerResponse.html(page(rendered, entry.session.id, url, nonce)).pipe(
+            // The page names a live session; a copy reloaded from the HTTP
+            // cache (history navigation) would name a session that moved on.
+            HttpServerResponse.html(
+              page({ html: entry.session.html(), title: entry.session.title() }, entry.session.id, url, nonce),
+            ).pipe(
               HttpServerResponse.setHeaders({ ...securityHeaders(nonce), 'cache-control': 'no-store' }),
             ),
           )
@@ -1505,76 +1086,37 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           }
           entry.connections += 1
           entry.everConnected = true
-          let actionBatches = 0
-          let renders = 0
-          if (entry.connections === 1) {
-            yield* notifyConnection(entry, true)
-          }
+          if (entry.connections === 1) yield* entry.session.setConnected(true)
 
-          // What this connection's page shows: the frame, title and region
-          // versions it was sent last. The first patch sends the whole page;
-          // after that, while the frame is unchanged, only changed regions.
-          let shownFrame: string | undefined
-          let shownTitle: string | undefined
-          const shownRegions = new Map<string, number>()
-
-          const patches = SubscriptionRef.changes(entry.session.model).pipe(
-            // Conflate: while a render is running, keep only the newest change.
-            // A burst of changes costs one render, never a backlog.
-            Stream.buffer({ capacity: 1, strategy: 'sliding' }),
-            Stream.mapEffect(() => entry.session.render),
-            Stream.map(({ html, frame, regions, title, signals, actions, position }) => {
-              // After this morph the page re-applies local effects the
-              // render does not reflect yet, then runs forwarded Commands.
-              const withApplied = {
-                ...signals,
-                [APPLIED_SIGNAL]: JSON.stringify({ n: (renders += 1), p: position ?? null }),
-              }
-              const withActions =
-                actions.length === 0
-                  ? withApplied
-                  : {
-                      ...withApplied,
-                      [ACTIONS_SIGNAL]: JSON.stringify({ n: (actionBatches += 1), actions }),
-                    }
-              const elements: Array<string> = []
-              if (title !== shownTitle) elements.push(titleTag(title))
-              const regionsOnly = frame === shownFrame
-              const isChanged = (regionId: string | undefined) =>
-                regionId !== undefined &&
-                shownRegions.get(regionId) !== regions.get(regionId)?.version
-              if (regionsOnly) {
-                for (const [regionId, region] of regions) {
-                  if (!isChanged(regionId)) continue
-                  // A changed region an ancestor of it carries already.
-                  let ancestor = region.parent
-                  while (ancestor !== undefined && !isChanged(ancestor)) {
-                    ancestor = regions.get(ancestor)?.parent
-                  }
-                  if (ancestor === undefined) elements.push(region.html)
-                }
-              } else {
-                elements.push(html)
-              }
-              // After this patch the page shows exactly these regions.
-              shownRegions.clear()
-              for (const [regionId, region] of regions) shownRegions.set(regionId, region.version)
-              shownFrame = frame
-              shownTitle = title
-              const patch =
-                (elements.length > 0 ? patchElements(elements.join('\n')) : '') +
-                (Object.keys(withActions).length > 0 ? patchSignals(withActions) : '')
-              if (patch !== '') Metrics.recordPatch(patch.length, regionsOnly)
-              return patch
-            }),
-            Stream.filter(patch => patch !== ''),
+          // The whole page first (a stream that connects may follow a
+          // restart, or a page the morphs left behind), then what changes.
+          // The listener is in place before the page is rendered, so no
+          // change falls between the two.
+          const session = entry.session
+          const patches = Stream.callback<string>(queue =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                const stop = session.onFlush(flush => {
+                  const events = flushEvents(flush)
+                  Metrics.recordPatch(events.length, flush.patches.every(patch => patch.selector !== undefined))
+                  Queue.offerUnsafe(queue, events)
+                })
+                Queue.offerUnsafe(
+                  queue,
+                  euiPatch(session.html()) +
+                    flushEvents({ patches: [], attributes: [], commands: [], page: [], title: session.title(), ack: session.acked() }),
+                )
+                return stop
+              }),
+              stop => Effect.sync(stop),
+            ),
           )
           const heartbeats = Stream.tick('15 seconds').pipe(
             Stream.drop(1),
             Stream.map(() => heartbeat),
           )
           const styles = stylesheetChanges.pipe(
-            Stream.map(hrefs => patchSignals({ [STYLES_SIGNAL]: JSON.stringify(hrefs) })),
+            Stream.map(hrefs => `event: datastar-hyper-styles\ndata: hrefs ${JSON.stringify(hrefs)}\n\n`),
           )
           const encoding =
             options.compression === true ? Compression.negotiate(request.headers['accept-encoding']) : undefined
@@ -1588,9 +1130,7 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
               Effect.suspend(() => {
                 entry.connections -= 1
                 entry.lastSeen = Date.now()
-                return entry.connections === 0
-                  ? notifyConnection(entry, false)
-                  : Effect.void
+                return entry.connections === 0 ? entry.session.setConnected(false) : Effect.void
               }),
             ),
           )
@@ -1605,46 +1145,98 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
         }),
       )
 
-      yield* route.add(
-        'POST',
-        `/_hyper/${program.name}/s/:id`,
+      /** The checks every post to a session passes: a valid session id, a
+       *  Datastar request of this site with a visitor cookie, the session
+       *  held here or restored for this visitor and principal, and a token
+       *  of its event bucket. */
+      const postedSession = (maxBytes: number) =>
         Effect.gen(function* () {
           const { id = '' } = yield* HttpRouter.params
           const request = yield* HttpServerRequest.HttpServerRequest
           const visitorId = request.cookies[VISITOR_COOKIE]
-          if (!SESSION_ID.test(id)) return refuse(400)
+          if (!SESSION_ID.test(id)) return { _tag: 'Answer', response: refuse(400) } as const
           if (
             request.headers['datastar-request'] !== 'true' ||
             visitorId === undefined ||
             !Security.isSameSite(request, allowedOrigins, trustProxy)
           ) {
-            return refuse(403)
+            return { _tag: 'Answer', response: refuse(403) } as const
           }
           const length = Number(request.headers['content-length'] ?? 0)
-          if (length > limits.maxBodyBytes) return refuse(413)
-
+          if (length > maxBytes) return { _tag: 'Answer', response: refuse(413) } as const
           const principal = yield* principalOf(request, visitorId)
           const found = yield* find(id, request, Option.none(), visitorId, principal)
-          if (found._tag === 'Forbidden') return refuse(403)
-          if (found._tag !== 'Restored') return refuse(410)
+          if (found._tag === 'Forbidden') return { _tag: 'Answer', response: refuse(403) } as const
+          if (found._tag === 'Navigate') return { _tag: 'Answer', response: eventNavigation(found.location) } as const
+          if (found._tag !== 'Restored') return { _tag: 'Answer', response: refuse(410) } as const
           const entry = found.entry
           if (entry.principal !== principal) {
             yield* close(id, entry)
-            return navigation(undefined)
+            return { _tag: 'Answer', response: eventNavigation(undefined) } as const
           }
           if (!Security.take(entry.events, limits.eventsPerSecond, limits.eventBurst, Date.now())) {
-            return refuse(429)
+            return { _tag: 'Answer', response: refuse(429) } as const
           }
+          return { _tag: 'Session', entry, request } as const
+        })
 
-          const payload = yield* request.json.pipe(
-            Effect.provideService(
-              HttpIncomingMessage.MaxBodySize,
-              ByteSize.bytes(limits.maxBodyBytes),
-            ),
-            Effect.flatMap(decodePayload),
-          )
-          if (Object.keys(payload.p ?? {}).length > limits.maxPendingInputs) return refuse(400)
-          yield* entry.session.receive(payload)
+      // Events: a batch, as JSON, or as multipart when it carries files.
+      // Batches are applied in order of their number; a repeat is answered
+      // again without being applied twice.
+      yield* route.add(
+        'POST',
+        `/_hyper/${program.name}/s/:id`,
+        Effect.gen(function* () {
+          const posted = yield* postedSession(limits.maxUploadBytes)
+          if (posted._tag === 'Answer') return posted.response
+          const { entry, request } = posted
+          const isMultipart = (request.headers['content-type'] ?? '').startsWith('multipart/form-data')
+          const length = Number(request.headers['content-length'] ?? 0)
+          if (!isMultipart && length > limits.maxBodyBytes) return refuse(413)
+          let batch: Session.Batch
+          if (isMultipart) {
+            let json: string | undefined
+            const files: Array<File> = []
+            let tooMany = false
+            yield* request.multipartStream.pipe(
+              Stream.runForEach(part =>
+                Multipart.isField(part)
+                  ? Effect.sync(() => {
+                      if (part.key === 'b') json = part.value
+                    })
+                  : Multipart.isFile(part) && part.key === 'f'
+                    ? files.length >= limits.maxUploadFiles
+                      ? Effect.sync(() => {
+                          tooMany = true
+                        })
+                      : part.contentEffect.pipe(
+                          Effect.map(bytes => {
+                            files.push(new File([new Uint8Array(bytes)], part.name, { type: part.contentType }))
+                          }),
+                        )
+                    : Effect.void,
+              ),
+              Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limits.maxUploadBytes)),
+              // Room for the batch and one file too many, which the count
+              // above answers with 413.
+              Effect.provideService(Multipart.MaxParts, limits.maxUploadFiles + 2),
+              Effect.provideService(Multipart.MaxFileSize, ByteSize.bytes(limits.maxUploadBytes)),
+            )
+            if (tooMany) return refuse(413)
+            if (json === undefined || json.length > limits.maxBodyBytes) return refuse(400)
+            const decoded = yield* decodeBatchString(json)
+            // A batch that names a file it does not carry is refused (400).
+            const b = yield* Effect.try({ try: () => withFiles(decoded.b, files), catch: error => error })
+            batch = { i: decoded.i, b: b as Session.Batch['b'] }
+          } else {
+            const decoded = yield* request.json.pipe(
+              Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limits.maxBodyBytes)),
+              Effect.flatMap(decodeBatch),
+            )
+            batch = decoded as unknown as Session.Batch
+          }
+          if (batch.b.length > limits.maxBatchEvents) return refuse(413)
+          yield* entry.session.receive(batch)
           if (durableEvents) yield* saveSnapshot(entry)
           entry.lastSeen = Date.now()
           return refuse(204)
@@ -1657,29 +1249,12 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
         'POST',
         `/_hyper/${program.name}/s/:id${NAVIGATE_PATH}`,
         Effect.gen(function* () {
-          const { id = '' } = yield* HttpRouter.params
-          const request = yield* HttpServerRequest.HttpServerRequest
-          const visitorId = request.cookies[VISITOR_COOKIE]
-          if (!SESSION_ID.test(id)) return refuse(400)
-          if (
-            request.headers['datastar-request'] !== 'true' ||
-            visitorId === undefined ||
-            !Security.isSameSite(request, allowedOrigins, trustProxy)
-          ) {
-            return refuse(403)
+          const posted = yield* postedSession(limits.maxBodyBytes)
+          if (posted._tag === 'Answer') {
+            // A navigation that finds no session loads the page.
+            return posted.response.status === 410 ? refuse(410) : posted.response
           }
-          const principal = yield* principalOf(request, visitorId)
-          const found = yield* find(id, request, Option.none(), visitorId, principal)
-          if (found._tag === 'Forbidden') return refuse(403)
-          if (found._tag !== 'Restored') return refuse(410)
-          const entry = found.entry
-          if (entry.principal !== principal) {
-            yield* close(id, entry)
-            return refuse(410)
-          }
-          if (!Security.take(entry.events, limits.eventsPerSecond, limits.eventBurst, Date.now())) {
-            return refuse(429)
-          }
+          const { entry, request } = posted
           const { u } = yield* request.json.pipe(
             Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limits.maxBodyBytes)),
             Effect.flatMap(decodeNavigation),
@@ -1688,93 +1263,18 @@ export const servedPage = <Model, Message, ClientMessage extends Message, Flags,
           if (!u.startsWith('/') || u.startsWith('//')) return refuse(400)
           const load = (location: string) => HttpServerResponse.jsonUnsafe({ load: location })
           const onUrlChange = program.onUrlChange
-          const page = pageRequest(new URL(u, 'http://localhost'), visitorId, request)
-          if (onUrlChange === undefined || Option.isNone(page)) return load(u)
-          const changed = yield* onUrlChange(page.value).pipe(
+          const target = pageRequest(new URL(u, 'http://localhost'), entry.visitorId, request)
+          if (onUrlChange === undefined || Option.isNone(target)) return load(u)
+          const changed = yield* onUrlChange(target.value).pipe(
             Effect.provideContext(services),
-            Effect.map(message => ({ _tag: 'Message' as const, message })),
+            Effect.map(props => ({ _tag: 'Props' as const, props })),
             Effect.catchTags({
               PageNotFound: () => Effect.succeed({ _tag: 'Load' as const, location: u }),
               PageRedirect: ({ location }) => Effect.succeed({ _tag: 'Load' as const, location }),
             }),
           )
           if (changed._tag === 'Load') return load(changed.location)
-          yield* entry.session.dispatch(changed.message)
-          entry.lastSeen = Date.now()
-          return refuse(204)
-        }).pipe(Effect.catch(() => Effect.succeed(refuse(400)))),
-      )
-
-      // Uploads: files for an `OnFileChange`/`OnDropFiles` handler, as
-      // multipart. The same checks as events, then limits on bytes and files.
-      // Files are read into memory (the byte limit bounds them) and reach
-      // `update` as web `File`s, exactly as in the browser.
-      yield* route.add(
-        'POST',
-        `/_hyper/${program.name}/s/:id${UPLOAD_PATH}`,
-        Effect.gen(function* () {
-          const { id = '' } = yield* HttpRouter.params
-          const request = yield* HttpServerRequest.HttpServerRequest
-          const visitorId = request.cookies[VISITOR_COOKIE]
-          if (!SESSION_ID.test(id)) return refuse(400)
-          if (
-            request.headers['datastar-request'] !== 'true' ||
-            visitorId === undefined ||
-            !Security.isSameSite(request, allowedOrigins, trustProxy)
-          ) {
-            return refuse(403)
-          }
-          const length = Number(request.headers['content-length'] ?? 0)
-          if (length > limits.maxUploadBytes) return refuse(413)
-
-          const principal = yield* principalOf(request, visitorId)
-          const found = yield* find(id, request, Option.none(), visitorId, principal)
-          if (found._tag === 'Forbidden') return refuse(403)
-          if (found._tag !== 'Restored') return refuse(410)
-          const entry = found.entry
-          if (entry.principal !== principal) {
-            yield* close(id, entry)
-            return navigation(undefined)
-          }
-          if (!Security.take(entry.events, limits.eventsPerSecond, limits.eventBurst, Date.now())) {
-            return refuse(429)
-          }
-
-          const fields = new Map<string, string>()
-          const files: Array<File> = []
-          let tooMany = false
-          yield* request.multipartStream.pipe(
-            Stream.runForEach(part =>
-              Multipart.isField(part)
-                ? Effect.sync(() => {
-                    fields.set(part.key, part.value)
-                  })
-                : Multipart.isFile(part) && part.key === 'f'
-                  ? files.length >= limits.maxUploadFiles
-                    ? Effect.sync(() => {
-                        tooMany = true
-                      })
-                    : part.contentEffect.pipe(
-                        Effect.map(bytes => {
-                          files.push(new File([new Uint8Array(bytes)], part.name, { type: part.contentType }))
-                        }),
-                      )
-                  : Effect.void,
-            ),
-            Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limits.maxUploadBytes)),
-            // Room for the three fields and one file too many, which the count
-            // above answers with 413.
-            Effect.provideService(Multipart.MaxParts, limits.maxUploadFiles + 4),
-            Effect.provideService(Multipart.MaxFileSize, ByteSize.bytes(limits.maxUploadBytes)),
-          )
-          if (tooMany) return refuse(413)
-          const handlerId = fields.get('h')
-          const sequence = Number(fields.get('q'))
-          if (handlerId === undefined || !Number.isInteger(sequence)) return refuse(400)
-          const pendingInputs = yield* decodePendingInputs(fields.get('p') ?? '{}')
-          if (Object.keys(pendingInputs).length > limits.maxPendingInputs) return refuse(400)
-          yield* entry.session.receive({ h: handlerId, files, q: sequence, p: pendingInputs })
-          if (durableEvents) yield* saveSnapshot(entry)
+          entry.session.setProps(changed.props, target.value)
           entry.lastSeen = Date.now()
           return refuse(204)
         }).pipe(Effect.catch(() => Effect.succeed(refuse(400)))),

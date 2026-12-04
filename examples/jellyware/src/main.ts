@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeRuntime, NodeServices } from '@effect/platform-node'
 import { Effect, Layer, Redacted } from 'effect'
-import { HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http'
+import { HttpRouter, HttpServerResponse } from 'effect/http'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ import * as Jellyware from '@hyper-effect/jellyware'
 
 import * as Agent from '@/app/agent'
 import * as Auth from '@/app/auth'
+import * as Commands from '@/app/commands'
 import { importRules } from '@/app/extension-rules'
 import { remoteServices } from '@/app/remote'
 import * as Extensions from '@/app/extensions'
@@ -78,6 +79,8 @@ const Loaded = Jellyware.layer({
           services: remoteServices,
           servicesModule: fileURLToPath(new URL('./app/remote.ts', import.meta.url)),
           tsconfig: join(appDirectory, 'tsconfig.json'),
+          // Extensions' pages load the app's client, built here.
+          ...(page.client === undefined ? {} : { pageClient: { client: page.client } }),
           identify: request => Effect.succeed(Auth.signedInUser(request.cookies)),
           // Its own key for sealing its pages' session snapshots: derived,
           // so the process never holds the server's.
@@ -120,9 +123,9 @@ const Changes = Jellyware.changesLayer({
   // What the app has now, for the agent: pages, slots, commands, settings.
   guide: Jellyware.guide({
     appPages: [
-      { name: Issues.program.name, paths: ['/team/:team', ...Issues.paths] },
-      { name: IssuePage.program.name, paths: ['/issue/:identifier'] },
-      { name: Workshop.program.name, paths: [Workshop.PATH, ...Workshop.PATHS] },
+      { name: Issues.page.name, paths: ['/team/:team', ...Issues.paths] },
+      { name: IssuePage.page.name, paths: ['/issue/:identifier'] },
+      { name: Workshop.page.name, paths: [Workshop.PATH, ...Workshop.PATHS] },
       { name: null, paths: ['/', '/login', '/logout', '/styles.css'] },
     ],
     slots: Extensions.slotsForGuide,
@@ -131,9 +134,9 @@ const Changes = Jellyware.changesLayer({
 
 const Routes = Layer.mergeAll(
   // Resting on a link to another page prefetches it (no session until followed).
-  Hyper.layer(Issues.program, { ...page, path: '/team/:team', paths: Issues.paths, prefetch: ['/issue/*'] }),
-  Hyper.layer(IssuePage.program, { ...page, path: '/issue/:identifier', prefetch: ['/team/*', '/my-issues', '/issues'] }),
-  Hyper.layer(Workshop.program, { ...page, path: Workshop.PATH, paths: Workshop.PATHS }),
+  Hyper.layer(Issues.page, { ...page, path: '/team/:team', paths: Issues.paths, prefetch: ['/issue/*'] }),
+  Hyper.layer(IssuePage.page, { ...page, path: '/issue/:identifier', prefetch: ['/team/*', '/my-issues', '/issues'] }),
+  Hyper.layer(Workshop.page, { ...page, path: Workshop.PATH, paths: Workshop.PATHS }),
   HttpRouter.add('GET', '/', HttpServerResponse.redirect('/team/ENG', { status: 303 })),
   Auth.routes,
   // Rebuilt while the server runs (src/app/styles.ts): never from a cache.
@@ -142,8 +145,6 @@ const Routes = Layer.mergeAll(
     '/styles.css',
     HttpServerResponse.file(publicFile('styles.css'), { contentType: 'text/css', headers: { 'cache-control': 'no-cache' } }),
   ),
-  // The islands bundle (npm run build:islands): charts and maps in the browser.
-  HttpStaticServer.layer({ root: publicFile('assets'), prefix: '/assets' }),
   // Extensions' own islands, each in a sandboxed frame without network.
   Layer.unwrap(
     Effect.map(Jellyware.Extensions, extensions =>
@@ -154,7 +155,13 @@ const Routes = Layer.mergeAll(
       ),
     ),
   ),
-).pipe(Layer.provideMerge(Changes), Layer.provideMerge(Host))
+).pipe(
+  // The Commands the pages issue: the issues' (they run extensions' commands
+  // too) and the workshop's.
+  Layer.provide(Layer.mergeAll(Commands.layer, Workshop.commands)),
+  Layer.provideMerge(Changes),
+  Layer.provideMerge(Host),
+)
 
 HttpRouter.serve(Routes).pipe(
   Layer.provide([

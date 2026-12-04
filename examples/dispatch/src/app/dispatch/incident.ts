@@ -1,149 +1,54 @@
-import { Effect, Match as M, Option, Schema as S, Stream } from 'effect'
-import { Command, Subscription } from 'foldkit'
-import type { Update } from 'foldkit'
-import type { Document, Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
+import { Effect, Option, Schema as S, Stream } from 'effect'
+import { Command, Head, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import * as Island from '@hyper-effect/island'
-import { PageNotFound, memoizeLast, region, sampleLatest, type Program } from '@hyper-effect/core'
-import { button } from '@/ui/button'
-import { card, cardContent, cardHeader } from '@/ui/card'
-import { textarea } from '@/ui/textarea'
+import * as Hyper from '@hyper-effect/core'
+import { memoizeLast, PageNotFound } from '@hyper-effect/core'
+import { Button } from '@/crease/ui/button'
+import { Card } from '@/crease/ui/card'
+import { Textarea } from '@/crease/ui/textarea'
 
-import { CommentText, Incident, formatTime } from './domain'
-import { IncidentMap } from './islands/incident-map'
-import { HEADER_ID, header, sectionTitle, severityBadge, statusBadge } from './layout'
 import { requireUser } from './auth'
+import { CommentText, Incident, formatTime } from './domain'
+import { header, onDuty, sectionTitle, severityBadge, statusBadge } from './layout'
 import * as Levers from './levers'
-import { IncidentStore, PRESENCE_SAMPLE, Presence } from './store'
+import { IncidentMap, MapEvent, Viewport, focusOn, MUNICH } from './map'
+import { ChangeStatus, PostComment } from './commands'
+import { IncidentStore } from './store'
 
 /* One incident: its comment thread (live across every open page), status
-   actions, and the map island in read-only mode. The page is a second
-   program at its own path; its Flags load the incident and answer 404 for an
-   unknown id. */
+   actions, and the map in read-only mode. The page is a second page at its
+   own path; its props load the incident and answer 404 for an unknown id. */
 
 // MODEL
 
 const Idle = S.TaggedStruct('Idle', {})
 const Posting = S.TaggedStruct('Posting', {})
 
-export const Model = S.Struct({
-  me: S.String,
+const Model = S.Struct({
   incident: Incident,
   online: S.Array(S.String),
-  isConnected: S.Boolean,
   comment: S.String,
   commentError: S.NullOr(S.String),
   postState: S.Union([Idle, Posting]),
+  viewport: Viewport,
 })
-export type Model = typeof Model.Type
+
+const Props = S.Struct({ me: S.String, incident: Incident })
 
 // MESSAGE
 
-export const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   ChangedComment: { text: S.String },
   SubmittedComment: {},
   ClickedTakeIncident: {},
   ClickedResolveIncident: {},
   ClickedReopenIncident: {},
+  GotMapEvent: { event: MapEvent },
   ChangedIncident: { incident: Incident },
   ChangedOnline: { online: S.Array(S.String) },
-  ChangedConnection: { isConnected: S.Boolean },
   SucceededPostComment: {},
-  CompletedIncidentChange: {},
 })
-export type Message = typeof Message.Type
-
-export const ClientMessage = S.Union([
-  Message.SubmittedComment,
-  Message.ClickedTakeIncident,
-  Message.ClickedResolveIncident,
-  Message.ClickedReopenIncident,
-])
-export type ClientMessage = typeof ClientMessage.Type
-
-// COMMAND
-
-const PostComment = Command.define('PostComment', {
-  args: { id: S.String, text: S.String, by: S.String },
-  messages: [Message.SucceededPostComment],
-  execute: ({ id, text, by }) =>
-    Effect.gen(function* () {
-      const store = yield* IncidentStore
-      yield* store.comment(id, text, by)
-      return Message.SucceededPostComment()
-    }).pipe(
-      Effect.catchTag('IncidentNotFound', () => Effect.succeed(Message.SucceededPostComment())),
-    ),
-})
-
-const ChangeStatus = Command.define('ChangeStatus', {
-  args: { id: S.String, status: S.Literals(['open', 'assigned', 'resolved']), by: S.String },
-  messages: [Message.CompletedIncidentChange],
-  execute: ({ id, status, by }) =>
-    Effect.gen(function* () {
-      const store = yield* IncidentStore
-      yield* store.setStatus(id, status, by)
-      return Message.CompletedIncidentChange()
-    }).pipe(
-      Effect.catchTag('IncidentNotFound', () => Effect.succeed(Message.CompletedIncidentChange())),
-    ),
-})
-
-// INIT
-
-export type Flags = Readonly<{ me: string; incident: Incident }>
-
-export const init = (flags: Flags): Update.Return<Model, Message> => ({
-  model: {
-    me: flags.me,
-    incident: flags.incident,
-    online: [],
-    isConnected: false,
-    comment: '',
-    commentError: null,
-    postState: Idle.make({}),
-  },
-})
-
-// UPDATE
-
-type UpdateReturn = Update.Return<Model, Message, IncidentStore>
-
-const decodeComment = S.decodeUnknownOption(CommentText)
-
-const changeStatus = (model: Model, status: 'open' | 'assigned' | 'resolved') => ({
-  model,
-  commands: [ChangeStatus({ id: model.incident.id, status, by: model.me })],
-})
-
-export const update = (model: Model, message: Message): UpdateReturn =>
-  M.value(message).pipe(
-    M.withReturnType<UpdateReturn>(),
-    M.tagsExhaustive({
-      ChangedComment: ({ text }) => ({ model: { ...model, comment: text, commentError: null } }),
-      SubmittedComment: () => {
-        if (model.postState._tag === 'Posting') return { model }
-        return Option.match(decodeComment(model.comment.trim()), {
-          onNone: () => ({ model: { ...model, commentError: 'Write something first.' } }),
-          onSome: text => ({
-            model: { ...model, postState: Posting.make({}) },
-            commands: [PostComment({ id: model.incident.id, text, by: model.me })],
-          }),
-        })
-      },
-      ClickedTakeIncident: () => changeStatus(model, 'assigned'),
-      ClickedResolveIncident: () => changeStatus(model, 'resolved'),
-      ClickedReopenIncident: () => changeStatus(model, 'open'),
-      ChangedIncident: ({ incident }) => ({ model: { ...model, incident } }),
-      ChangedOnline: ({ online }) => ({ model: { ...model, online } }),
-      ChangedConnection: ({ isConnected }) => ({ model: { ...model, isConnected } }),
-      SucceededPostComment: () => ({
-        model: { ...model, comment: '', commentError: null, postState: Idle.make({}) },
-      }),
-      CompletedIncidentChange: () => ({ model }),
-    }),
-  )
 
 // SUBSCRIPTION
 
@@ -156,242 +61,198 @@ const changedOnline = Levers.memoizeMessages
   ? memoizeLast((online: ReadonlyArray<string>) => Message.ChangedOnline({ online }))
   : (online: ReadonlyArray<string>) => Message.ChangedOnline({ online })
 
-export const subscriptions = Subscription.make<Model, Message, IncidentStore | Presence>()(
-  entry => ({
-    incident: entry(
-      { id: S.String },
-      {
-        modelToDependencies: model => ({ id: model.incident.id }),
-        dependenciesToStream: ({ id }) =>
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const store = yield* IncidentStore
-              return store.changes.pipe(
-                Stream.map(state => state.incidents.find(incident => incident.id === id)),
-                Stream.filter((incident): incident is Incident => incident !== undefined),
-                // The store replaces only the incident that changed.
-                Stream.changesWith((previous: Incident, next: Incident) => previous === next),
-                Stream.map(changedIncident),
-              )
-            }),
-          ),
-      },
+const incidentChanges = (id: string) =>
+  Subscription.make('incident', id, id =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const store = yield* IncidentStore
+        return store.changes.pipe(
+          Stream.map(state => state.incidents.find(incident => incident.id === id)),
+          Stream.filter((incident): incident is Incident => incident !== undefined),
+          // The store replaces only the incident that changed.
+          Stream.changesWith((previous: Incident, next: Incident) => previous === next),
+          Stream.map(changedIncident),
+        )
+      }),
     ),
-    // On duty while the page is open: joining is scoped to this stream, which
-    // stops when the connection closes.
-    presence: entry(
-      { me: S.String, isConnected: S.Boolean },
-      {
-        modelToDependencies: model => ({ me: model.me, isConnected: model.isConnected }),
-        dependenciesToStream: ({ me, isConnected }) =>
-          !isConnected
-            ? Stream.empty
-            : Stream.unwrap(
-            Effect.gen(function* () {
-              const presence = yield* Presence
-              yield* presence.join(me)
-              return presence.online.pipe(
-                // A burst of joins (a shift starting) costs a few renders, not one each.
-                sampleLatest(PRESENCE_SAMPLE),
-                Stream.map(changedOnline),
-              )
-            }),
-          ),
-      },
-    ),
+  )
+
+const presence = (me: string) => Subscription.make('presence', me, me => onDuty(me).pipe(Stream.map(changedOnline)))
+
+// COMPONENT
+
+const decodeComment = S.decodeUnknownOption(CommentText)
+
+export const IncidentPage = Html.component({
+  name: 'IncidentPage',
+  props: Props,
+  model: Model,
+  message: Message,
+}).make({
+  init: $ => ({
+    incident: $.props.incident,
+    online: [],
+    comment: '',
+    commentError: null,
+    postState: Idle.make({}),
+    viewport: focusOn($.props.incident.location, MUNICH),
   }),
-)
-
-// VIEW
-
-const comments = (model: Model, h: HtmlBuilder<Message>): Html =>
-  model.incident.comments.length === 0
-    ? h.p([h.Class('text-sm text-muted-foreground')], ['No comments yet. Open this page in a second window and watch comments arrive.'])
-    : h.ol(
-        [h.Class('grid gap-3'), h.AriaLabel('Comments')],
-        model.incident.comments.map((comment, index) =>
-          h.li(
-            [h.Key(String(index)), h.Class('grid gap-1 rounded-lg bg-muted/60 px-3 py-2 text-sm')],
-            [
-              h.span(
-                [h.Class('flex justify-between text-xs text-muted-foreground')],
-                [h.span([h.Class('font-medium text-foreground')], [comment.author]), formatTime(comment.at)],
-              ),
-              h.p([h.Class('whitespace-pre-wrap')], [comment.text]),
-            ],
+  update: {
+    ChangedComment: ($, { text }) => $.evolve({ comment: text, commentError: null }),
+    SubmittedComment: $ => {
+      if ($.model.postState._tag === 'Posting') return $.model
+      return Option.match(decodeComment($.model.comment.trim()), {
+        onNone: () => $.evolve({ commentError: 'Write something first.' }),
+        onSome: text =>
+          $.evolve({ postState: Posting.make({}) }).run(
+            PostComment.make({ id: $.model.incident.id, text, by: $.props.me }).pipe(
+              Command.map(() => Message.SucceededPostComment()),
+            ),
           ),
-        ),
-      )
+      })
+    },
+    ClickedTakeIncident: $ => $.run(ChangeStatus.make({ id: $.model.incident.id, status: 'assigned', by: $.props.me }).pipe(Command.asNoop)),
+    ClickedResolveIncident: $ => $.run(ChangeStatus.make({ id: $.model.incident.id, status: 'resolved', by: $.props.me }).pipe(Command.asNoop)),
+    ClickedReopenIncident: $ => $.run(ChangeStatus.make({ id: $.model.incident.id, status: 'open', by: $.props.me }).pipe(Command.asNoop)),
+    GotMapEvent: ($, { event }) => (event._tag === 'MovedMap' ? $.evolve({ viewport: event.viewport }) : $.model),
+    ChangedIncident: ($, { incident }) => $.evolve({ incident }),
+    ChangedOnline: ($, { online }) => $.evolve({ online }),
+    SucceededPostComment: $ => $.evolve({ comment: '', commentError: null, postState: Idle.make({}) }),
+  },
+  subscriptions: $ => [incidentChanges($.props.incident.id), presence($.props.me)],
+  head: $ => [Head.title(`${$.model.incident.id} · Dispatch`)],
+  view: (h, model) => {
+    const me = h.props.me
+    const { incident } = model
 
-const commentForm = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.form(
-    [h.Class('grid gap-3'), h.OnSubmit(Message.SubmittedComment())],
-    [
-      textarea(
-        {
+    const comments =
+      incident.comments.length === 0
+        ? h.p
+            .class('text-sm text-muted-foreground')
+            .children('No comments yet. Open this page in a second window and watch comments arrive.')
+        : h.ol
+            .class('grid gap-3')
+            .attr('aria-label', 'Comments')
+            .children(
+              incident.comments.map((comment, index) =>
+                h.li
+                  .key(String(index))
+                  .class('grid gap-1 rounded-lg bg-muted/60 px-3 py-2 text-sm')
+                  .children(
+                    h.span
+                      .class('flex justify-between text-xs text-muted-foreground')
+                      .children(h.span.class('font-medium text-foreground').children(comment.author), formatTime(comment.at)),
+                    h.p.class('whitespace-pre-wrap').children(comment.text),
+                  ),
+              ),
+            )
+
+    const isPosting = model.postState._tag === 'Posting'
+    const commentForm = h.form
+      .class('grid gap-3')
+      .on('submit', Message.SubmittedComment(), { preventDefault: true })
+      .children(
+        Textarea(h, {
           id: 'comment',
-          label: `Comment as ${model.me}`,
+          label: `Comment as ${me}`,
           value: model.comment,
-          rows: 3,
-          placeholder: 'Crew on site, ETA 10 minutes…',
-          isInvalid: model.commentError !== null,
+          element: h.textarea.attrs({ rows: '3', placeholder: 'Crew on site, ETA 10 minutes…' }),
+          invalid: model.commentError !== null,
           ...(model.commentError === null ? {} : { description: model.commentError }),
           onInput: text => Message.ChangedComment({ text }),
-        },
-        h,
-      ),
-      h.div(
-        [h.Class('flex justify-end')],
-        [
-          button(
-            {
-              children: ['Post comment'],
-              type: 'submit',
-              isLoading: model.postState._tag === 'Posting',
-              loadingContent: ['Posting...'],
-            },
-            h,
-          ),
-        ],
-      ),
-    ],
-  )
-
-const actions = (model: Model, h: HtmlBuilder<Message>): ReadonlyArray<Html> => {
-  const { status } = model.incident
-  return [
-    ...(status === 'open'
-      ? [button({ children: ['Take it'], size: 'sm', onClick: Message.ClickedTakeIncident() }, h)]
-      : []),
-    status === 'resolved'
-      ? button({ children: ['Reopen'], size: 'sm', variant: 'outline', onClick: Message.ClickedReopenIncident() }, h)
-      : button({ children: ['Resolve'], size: 'sm', variant: 'outline', onClick: Message.ClickedResolveIncident() }, h),
-  ]
-}
-
-const details = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const { incident } = model
-  return h.div(
-    [h.Id('incident-details'), h.Class('grid gap-2')],
-    [
-      h.div(
-        [h.Class('flex flex-wrap items-center gap-2')],
-        [
-          h.span([h.Class('font-mono text-sm text-muted-foreground')], [incident.id]),
-          severityBadge(incident.severity, h),
-          statusBadge(incident.status, h),
-        ],
-      ),
-      h.h1([h.Class('text-2xl font-semibold tracking-tight')], [incident.title]),
-      h.p(
-        [h.Class('text-sm text-muted-foreground')],
-        [
-          `Reported ${formatTime(incident.createdAt)} · `,
-          incident.assignee === null ? 'Unassigned' : `Assigned to ${incident.assignee}`,
-        ],
-      ),
-      h.div([h.Class('flex gap-2')], actions(model, h)),
-    ],
-  )
-}
-
-const commentsCard = (model: Model, h: HtmlBuilder<Message>): Html =>
-  card(
-    {
-      id: 'comments',
-      children: [
-        cardHeader({ children: [sectionTitle('Comments', h, [h.span([h.Class('text-xs text-muted-foreground')], [String(model.incident.comments.length)])])] }, h),
-        cardContent({ class: 'grid gap-4', children: [comments(model, h), commentForm(model, h)] }, h),
-      ],
-    },
-    h,
-  )
-
-const incidentMap = (incident: Incident, h: HtmlBuilder<Message>): Html =>
-  Island.view(
-    IncidentMap,
-    {
-      id: 'incident-map',
-      props: {
-        markers: [
-          {
-            id: incident.id,
-            title: incident.title,
-            severity: incident.severity,
-            status: incident.status,
-            longitude: incident.location.longitude,
-            latitude: incident.location.latitude,
-          },
-        ],
-        selectedId: incident.id,
-        draft: null,
-        mode: 'view',
-      },
-      // Read-only: there is nothing to report back.
-      onEvent: () => Message.CompletedIncidentChange(),
-      class: 'block h-[360px] lg:sticky lg:top-6',
-    },
-    h,
-  )
-
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => {
-  const { incident } = model
-  return {
-    title: `${incident.id} · Dispatch`,
-    body: h.div(
-      [h.Class('flex min-h-screen flex-col bg-muted/30')],
-      [
-        // Regions: each part re-renders, and is re-sent, only when the Model
-        // fields it reads change.
-        region(h, {
-          id: HEADER_ID,
-          deps: [model.me, model.online],
-          render: () => header({ me: model.me, online: model.online }, h),
         }),
-        h.main(
-          [h.Class('mx-auto grid w-full max-w-5xl gap-4 p-4 sm:p-6 lg:grid-cols-[1fr_340px]')],
-          [
-            h.div(
-              [h.Class('grid content-start gap-4')],
-              [
-                h.a([h.Href('/'), h.Class('text-sm text-muted-foreground hover:text-foreground')], ['← Board']),
-                region(h, { id: 'incident-details', deps: [incident], render: () => details(model, h) }),
-                region(h, {
-                  id: 'comments',
-                  deps: [incident.comments, model.me, model.comment, model.commentError, model.postState],
-                  render: () => commentsCard(model, h),
-                }),
-              ],
+        h.div
+          .class('flex justify-end')
+          .children(
+            Button(h, { type: 'submit', isLoading: isPosting }).children(isPosting ? 'Posting...' : 'Post comment'),
+          ),
+      )
+
+    const details = h.div
+      .attr('id', 'incident-details')
+      .class('grid gap-2')
+      .children(
+        h.div
+          .class('flex flex-wrap items-center gap-2')
+          .children(
+            h.span.class('font-mono text-sm text-muted-foreground').children(incident.id),
+            severityBadge(h, incident.severity),
+            statusBadge(h, incident.status),
+          ),
+        h.h1.class('text-2xl font-semibold tracking-tight').children(incident.title),
+        h.p
+          .class('text-sm text-muted-foreground')
+          .children(
+            `Reported ${formatTime(incident.createdAt)} · ` +
+              (incident.assignee === null ? 'Unassigned' : `Assigned to ${incident.assignee}`),
+          ),
+        h.div
+          .class('flex gap-2')
+          .children(
+            incident.status === 'open'
+              ? Button(h, { size: 'sm', onPress: Message.ClickedTakeIncident() }).key('take').children('Take it')
+              : undefined,
+            incident.status === 'resolved'
+              ? Button(h, { size: 'sm', variant: 'outline', onPress: Message.ClickedReopenIncident() })
+                  .key('reopen')
+                  .children('Reopen')
+              : Button(h, { size: 'sm', variant: 'outline', onPress: Message.ClickedResolveIncident() })
+                  .key('resolve')
+                  .children('Resolve'),
+          ),
+      )
+
+    const commentsCard = Card(h, {
+      id: 'comments',
+      children: card => [
+        card.header({
+          children: [
+            sectionTitle(
+              h,
+              'Comments',
+              h.span.class('text-xs text-muted-foreground').children(String(incident.comments.length)),
             ),
-            region(h, { id: 'incident-map', deps: [incident], render: () => incidentMap(incident, h) }),
           ],
-        ),
+        }),
+        card.content({ className: 'grid gap-4', children: [comments, commentForm] }),
       ],
-    ),
-  }
-}
+    })
 
-// PROGRAM
+    return h.div.class('flex min-h-screen flex-col bg-muted/30').children(
+      header(h, { me, online: model.online }),
+      h.main.class('mx-auto grid w-full max-w-5xl gap-4 p-4 sm:p-6 lg:grid-cols-[1fr_340px]').children(
+        h.div
+          .class('grid content-start gap-4')
+          .children(
+            h.a.attr('href', '/').class('text-sm text-muted-foreground hover:text-foreground').children('← Board'),
+            details,
+            commentsCard,
+          ),
+        IncidentMap(h, {
+          id: 'incident-map',
+          className: 'block h-[360px] lg:sticky lg:top-6',
+          markers: [incident],
+          selectedId: incident.id,
+          draft: null,
+          viewport: model.viewport,
+          mode: 'view',
+          toMessage: event => Message.GotMapEvent({ event }),
+        }),
+      ),
+    )
+  },
+})
 
-export const program: Program<Model, Message, ClientMessage, Flags, IncidentStore | Presence> = {
+// PAGE
+
+export const page = Hyper.page({
   name: 'incident',
-  Model,
-  ClientMessage,
-  flags: request =>
+  component: IncidentPage,
+  props: request =>
     Effect.gen(function* () {
       const me = yield* requireUser(request)
       const store = yield* IncidentStore
-      const incident = yield* store
-        .find(request.params['id'] ?? '')
-        .pipe(Effect.mapError(() => new PageNotFound()))
+      const incident = yield* store.find(request.params['id'] ?? '').pipe(Effect.mapError(() => new PageNotFound()))
       return { me, incident }
     }),
-  init,
-  update,
-  view,
-  subscriptions,
-  onConnectionChange: isConnected => Message.ChangedConnection({ isConnected }),
-  // The incident and presence come back from the Subscriptions after a
-  // restore; only the comment being written is this page's own.
-  ...(Levers.snapshotOwnStateOnly ? { snapshotDeps: (model: Model) => [model.comment, model.commentError] } : {}),
-}
+})

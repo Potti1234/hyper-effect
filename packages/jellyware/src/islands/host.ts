@@ -1,155 +1,156 @@
-import { ISLAND_EVENT, PROPS_ATTRIBUTE } from '@hyper-effect/island/contract'
+import { Effect, Queue, Schema as S, Stream } from 'effect'
+import { Mount } from 'effect/ui'
 
-import { HOST_TAG, MAX_FRAME_HEIGHT, type ToFrame, fromFrame } from './contract.ts'
+import { MAX_FRAME_HEIGHT, MOUNT_NAME, type ToFrame, fromFrame, isFrameSrc } from './contract.ts'
 
-/* In the page: the element that hosts an extension's island in a
-   sandboxed frame. The app's islands bundle registers it once
-   (`registerIslandHost()`).
+/* In the page: the Mount that hosts an extension's island in a sandboxed
+   frame. `islandView` (view.ts) renders it on the server; the browser runs
+   it, so the app's client entry passes this module to `start`:
 
-   Its `data-props` (rendered by `islandView` on the server) hold the
-   frame's address, its height (null: as tall as its content), a label and
-   the island's props. New props go to the frame; a new address (a new
-   version of the extension) loads the frame again. Messages count only
-   from this element's own frame; its events leave as `island-event`, which
-   the server-rendered page binds like any island's. */
+     import * as JellywareIslands from '@hyper-effect/jellyware/island-host'
+     start(Kit, JellywareIslands)
 
-type Hosted = Readonly<{ src: string; height: number | null; label: string; props: unknown }>
+   Its args hold the frame's address, its height (null: as tall as its
+   content), a label, the island's props (already encoded as JSON by the
+   server) and whether the page listens to its events. New props go to the
+   frame; a new address (a new version of the extension) loads the frame
+   again. Messages count only from this Mount's own frame; its events leave
+   as the Mount's results, which the page decodes with the island's Event
+   Schema. The Mount knows no contract: the client bundle is built when the
+   app starts, before any extension is loaded. */
 
-const parse = (text: string | null): Hosted | null => {
-  try {
-    const value: unknown = JSON.parse(text ?? 'null')
-    if (typeof value !== 'object' || value === null) return null
-    const record: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries(value))
-    const { src, height, label, props } = record
-    if (typeof src !== 'string' || !src.startsWith('/')) return null
-    return { src, height: typeof height === 'number' ? height : null, label: typeof label === 'string' ? label : '', props }
-  } catch {
-    return null
-  }
-}
+export const IslandFrame = Mount.makeStream(
+  MOUNT_NAME,
+  {
+    args: {
+      src: S.String,
+      height: S.NullOr(S.Number),
+      label: S.String,
+      props: S.Json,
+      emits: S.Boolean,
+    },
+  },
+  // The node is the `jellyware-island` element, which Effect UI types as unknown.
+  (element: unknown, args, changes) =>
+    Stream.callback<unknown>(queue =>
+      Effect.gen(function* () {
+        const node = element as HTMLElement
+        let current = args
+        let ready = false
+        let failed = false
 
-export const registerIslandHost = (): void => {
-  if (customElements.get(HOST_TAG) !== undefined) return
+        // A child of its own: the server renders the element empty and never
+        // patches inside it.
+        const wrapper = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const child = document.createElement('div')
+            child.setAttribute('data-island-root', '')
+            return node.appendChild(child)
+          }),
+          child => Effect.sync(() => child.remove()),
+        )
+        const frame = document.createElement('iframe')
+        // Scripts only: an opaque origin, no cookies or storage of the app,
+        // no access to this page, no forms, popups or navigation of the page.
+        frame.setAttribute('sandbox', 'allow-scripts')
+        frame.setAttribute('referrerpolicy', 'no-referrer')
+        frame.setAttribute('loading', 'lazy')
+        frame.style.cssText = 'display:block;width:100%;border:0;background:transparent;color-scheme:normal'
+        wrapper.appendChild(frame)
 
-  class IslandHost extends HTMLElement {
-    static observedAttributes = [PROPS_ATTRIBUTE]
-    #frame: HTMLIFrameElement | undefined
-    #ready = false
-    #hosted: Hosted | null = null
-    #theme: MutationObserver | undefined
-    #pendingDispose: ReturnType<typeof setTimeout> | undefined
+        const post = (message: ToFrame) => {
+          if (ready) frame.contentWindow?.postMessage(message, '*')
+        }
+        const dark = () => node.closest('.dark') !== null
 
-    #post(message: ToFrame) {
-      if (this.#ready) this.#frame?.contentWindow?.postMessage(message, '*')
-    }
+        /** The island failed: say so where it was, and tell the server,
+         *  which shows it with the extension. */
+        const fail = (text: string) => {
+          if (failed) return
+          failed = true
+          node.setAttribute('data-island-error', text)
+          frame.style.display = 'none'
+          const note = document.createElement('div')
+          note.setAttribute('role', 'alert')
+          note.setAttribute('data-island-failed', '')
+          note.className = 'rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[12px] text-destructive'
+          note.textContent = `This part of the page failed: ${text}`
+          frame.after(note)
+          if (isFrameSrc(current.src)) {
+            void fetch(`${current.src}/error`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'content-type': 'text/plain' },
+              body: text.slice(0, 1000),
+            }).catch(() => undefined)
+          }
+        }
 
-    #dark() {
-      return this.closest('.dark') !== null
-    }
+        const load = () => {
+          ready = false
+          failed = false
+          node.removeAttribute('data-island-error')
+          wrapper.querySelector('[data-island-failed]')?.remove()
+          frame.style.display = 'block'
+          frame.title = current.label
+          frame.style.height = `${current.height ?? 120}px`
+          // Only a frame of this app's: anything else stays blank.
+          if (isFrameSrc(current.src)) frame.src = current.src
+          else fail('The island has no valid address.')
+        }
 
-    #onMessage = (event: MessageEvent) => {
-      if (this.#frame === undefined || event.source !== this.#frame.contentWindow) return
-      const message = fromFrame(event.data)
-      if (message === null) return
-      switch (message.type) {
-        case 'ready':
-          this.#ready = true
-          this.#post({ type: 'theme', dark: this.#dark() })
-          this.#post({ type: 'props', props: this.#hosted?.props })
-          return
-        case 'event':
-          this.dispatchEvent(new CustomEvent(ISLAND_EVENT, { detail: message.detail }))
-          return
-        case 'height':
-          if (this.#hosted?.height === null) this.#frame.style.height = `${Math.max(24, Math.min(MAX_FRAME_HEIGHT, message.height))}px`
-          return
-        case 'error':
-          this.#failed(message.message)
-          return
-      }
-    }
+        const onMessage = (event: MessageEvent) => {
+          if (event.source === null || event.source !== frame.contentWindow) return
+          const message = fromFrame(event.data)
+          if (message === null) return
+          switch (message.type) {
+            case 'ready':
+              ready = true
+              post({ type: 'theme', dark: dark() })
+              post({ type: 'props', props: current.props })
+              return
+            case 'event':
+              if (current.emits) Queue.offerUnsafe(queue, message.detail)
+              return
+            case 'height':
+              if (current.height === null) frame.style.height = `${Math.max(24, Math.min(MAX_FRAME_HEIGHT, message.height))}px`
+              return
+            case 'error':
+              fail(message.message)
+              return
+          }
+        }
+        yield* Effect.acquireRelease(
+          Effect.sync(() => window.addEventListener('message', onMessage)),
+          () => Effect.sync(() => window.removeEventListener('message', onMessage)),
+        )
 
-    /** The island failed: say so where it was, and tell the server, which
-     *  shows it with the extension. */
-    #failed(text: string) {
-      if (this.hasAttribute('data-island-error')) return
-      this.setAttribute('data-island-error', text)
-      const frame = this.#frame
-      if (frame !== undefined) {
-        frame.style.display = 'none'
-        const note = document.createElement('div')
-        note.setAttribute('role', 'alert')
-        note.setAttribute('data-island-failed', '')
-        note.className = 'rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[12px] text-destructive'
-        note.textContent = `This part of the page failed: ${text}`
-        frame.after(note)
-      }
-      const src = this.#hosted?.src
-      if (src !== undefined) {
-        void fetch(`${src}/error`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'text/plain' }, body: text.slice(0, 1000) }).catch(() => undefined)
-      }
-    }
+        // The page's colour scheme, now and when it changes.
+        const themed = node.closest('#app') ?? document.documentElement
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const observer = new MutationObserver(() => post({ type: 'theme', dark: dark() }))
+            observer.observe(themed, { attributes: true, attributeFilter: ['class'] })
+            return observer
+          }),
+          observer => Effect.sync(() => observer.disconnect()),
+        )
 
-    #load(hosted: Hosted) {
-      const frame = this.#frame
-      if (frame === undefined) return
-      this.#ready = false
-      this.removeAttribute('data-island-error')
-      this.querySelector('[data-island-failed]')?.remove()
-      frame.style.display = 'block'
-      frame.title = hosted.label
-      frame.style.height = `${hosted.height ?? 120}px`
-      frame.src = hosted.src
-    }
-
-    connectedCallback() {
-      if (this.#pendingDispose !== undefined) {
-        clearTimeout(this.#pendingDispose)
-        this.#pendingDispose = undefined
-      }
-      if (this.#frame !== undefined) return
-      // The server's wrapper keeps morphs out of the frame.
-      const wrapper = this.querySelector<HTMLElement>('[data-island-root]') ?? this.appendChild(document.createElement('div'))
-      wrapper.setAttribute('data-ignore-morph', '')
-      const frame = document.createElement('iframe')
-      // Scripts only: an opaque origin, no cookies or storage of the app,
-      // no access to this page, no forms, popups or navigation of the page.
-      frame.setAttribute('sandbox', 'allow-scripts')
-      frame.setAttribute('referrerpolicy', 'no-referrer')
-      frame.setAttribute('loading', 'lazy')
-      frame.style.cssText = 'display:block;width:100%;border:0;background:transparent;color-scheme:normal'
-      wrapper.appendChild(frame)
-      this.#frame = frame
-      window.addEventListener('message', this.#onMessage)
-      // The page's colour scheme, now and when it changes.
-      const themed = this.closest('#app') ?? document.documentElement
-      this.#theme = new MutationObserver(() => this.#post({ type: 'theme', dark: this.#dark() }))
-      this.#theme.observe(themed, { attributes: true, attributeFilter: ['class'] })
-      this.#hosted = parse(this.getAttribute(PROPS_ATTRIBUTE))
-      if (this.#hosted !== null) this.#load(this.#hosted)
-    }
-
-    attributeChangedCallback(_name: string, previous: string | null, next: string | null) {
-      if (this.#frame === undefined || next === previous) return
-      const hosted = parse(next)
-      if (hosted === null) return
-      const reload = hosted.src !== this.#hosted?.src
-      this.#hosted = hosted
-      if (reload) this.#load(hosted)
-      else this.#post({ type: 'props', props: hosted.props })
-    }
-
-    disconnectedCallback() {
-      // A morph that moves the element reconnects it in the same task.
-      this.#pendingDispose = setTimeout(() => {
-        window.removeEventListener('message', this.#onMessage)
-        this.#theme?.disconnect()
-        this.#frame?.remove()
-        this.#frame = undefined
-        this.#pendingDispose = undefined
-      }, 0)
-    }
-  }
-
-  customElements.define(HOST_TAG, IslandHost)
-}
+        load()
+        yield* changes.pipe(
+          Stream.runForEach(next =>
+            Effect.sync(() => {
+              const reload = next.src !== current.src
+              current = next
+              if (reload) return load()
+              frame.title = next.label
+              if (next.height !== null) frame.style.height = `${next.height}px`
+              post({ type: 'props', props: next.props })
+            }),
+          ),
+          Effect.forkScoped,
+        )
+        return yield* Effect.never
+      }),
+    ),
+)

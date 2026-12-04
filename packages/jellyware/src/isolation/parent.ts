@@ -1,8 +1,7 @@
 import { type ChildProcess, fork } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
@@ -10,7 +9,7 @@ import { Context, Duration, Effect, Layer, Option, Schema as S, type Scope, Stre
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 
-import { PageHost, type PageRoute, StylesheetChanges } from '@hyper-effect/core'
+import { clientPath, type Options, PageHost, type PageRoute, StylesheetChanges } from '@hyper-effect/core'
 
 import { Badge, Contributions, NavEntry, SlotContent } from '../contributions.ts'
 import { background } from '../graft.ts'
@@ -61,6 +60,11 @@ export type IsolationOptions = Readonly<{
    *  of imports that pulled it in. The import check sees an extension's
    *  own imports only; this sees everything they import in turn. */
   forbidden?: ReadonlyArray<string>
+  /** The client bundle of extensions' pages, built and served by the
+   *  server (the process can't run esbuild): usually the app's own, so its
+   *  Mounts and islands work there too. Default: every kit component. The
+   *  process has no say in it, so it can't have the server bundle a file. */
+  pageClient?: Pick<Options, 'client' | 'datastarUrl'>
   /** Who is signed in, for a request forwarded to an extension's page. */
   identify: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<string | undefined>
   /** Environment variables of an extension's process, besides the few Node
@@ -80,14 +84,14 @@ const ISLAND_BROWSER = fileURLToPath(new URL('../islands/browser.ts', import.met
 /** What Node needs from the environment on every platform. */
 const BASE_ENVIRONMENT = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR']
 
-/** Foldkit's server serializer, which core finds at run time by path; the
- *  bundle imports it directly. */
-const serializerPath = () =>
-  (createRequire(import.meta.url).resolve.paths('foldkit') ?? [])
-    .map(directory => join(directory, 'foldkit', 'dist', 'experimental', 'server', 'serialize.js'))
-    .find(candidate => existsSync(candidate))
-
 const slash = (path: string) => path.split('\\').join('/')
+
+/* Core restores a snapshot through Effect UI's internal `hydrateRun.js`,
+   which core's `restore.ts` finds at run time next to `effect/ui` (effect's
+   exports map hides it). The process may read its bundle only, so the
+   bundle replaces that module with a static import of the file, bundled
+   with the same copy of Effect as everything else. */
+const hydrateRunPath = () => join(dirname(createRequire(import.meta.url).resolve('effect/ui')), 'internal', 'hydrateRun.js')
 
 type Metafile = Readonly<{ inputs: Readonly<Record<string, Readonly<{ imports: ReadonlyArray<Readonly<{ path: string; external?: boolean }>> }>>> }>
 
@@ -124,7 +128,6 @@ export const forbiddenChain = (metafile: Metafile, forbidden: ReadonlyArray<stri
 const bundle = (entry: string, servicesModule: string, outfile: string, tsconfig: string | undefined, forbidden: ReadonlyArray<string> = []) =>
   Effect.tryPromise({
     try: async () => {
-      const serializer = serializerPath()
       const result = await build({
         metafile: true,
         stdin: {
@@ -152,14 +155,11 @@ const bundle = (entry: string, servicesModule: string, outfile: string, tsconfig
         },
         plugins: [
           {
-            name: 'foldkit-serializer',
+            name: 'hydrate-run',
             setup: builder => {
-              builder.onLoad({ filter: /foldkit-internal\.ts$/ }, () => ({
-                contents:
-                  serializer === undefined
-                    ? "throw new Error('Foldkit server serializer not found')"
-                    : `export { serializeHtml } from ${JSON.stringify(slash(serializer))}`,
-                loader: 'js',
+              builder.onLoad({ filter: /[\\/]core[\\/]src[\\/]restore\.ts$/ }, () => ({
+                contents: `export { hydrating } from ${JSON.stringify(slash(hydrateRunPath()))}`,
+                loader: 'ts',
               }))
             },
           },
@@ -485,6 +485,8 @@ export const isolatedExtension = (
             ),
           ),
       })
+      // The process can't build a client: this one builds it and serves it.
+      serve('pages.client', { kind: 'call', run: () => clientPath(options.pageClient ?? {}) })
       serve('pages.names', { kind: 'call', run: () => pageHost.names })
       serve('pages.pages', { kind: 'call', run: () => pageHost.pages })
 

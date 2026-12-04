@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { checkFolder } from '@hyper-effect/jellyware'
+import { checkFolder, findProblems, isTestFile } from '@hyper-effect/jellyware'
 
 import { importRules } from '@/app/extension-rules'
 import { type Guard, decide, parseGuard } from '@/pi-guard'
@@ -25,6 +25,55 @@ describe('import rules', () => {
       }),
     )
   }
+})
+
+describe('import rules: what they allow', () => {
+  const folder = join(extensions, 'example')
+  const problems = (source: string, file = 'page.ts') =>
+    findProblems(source, join(folder, file), folder, isTestFile(file) ? { ...importRules, allow: [...importRules.allow, ...(importRules.testAllow ?? [])] } : importRules)
+
+  it('allow Effect and the Effect UI modules a page is written with', () => {
+    assert.deepStrictEqual(
+      problems(
+        [
+          "import { Effect, Schema as S } from 'effect'",
+          "import { Command, Head, Subscription, UiSchema } from 'effect/ui'",
+          "import { Html, HtmlCommand } from 'effect/ui/html'",
+          "import { PageHost, page, memoizeLast } from '@hyper-effect/core'",
+          "import { ExtensionData, islandView } from '@hyper-effect/jellyware'",
+          "import { defineIsland, runIsland } from '@hyper-effect/jellyware/island'",
+          "import { frame } from '#app/extensions'",
+          "import { statusIcon } from '#app/view/icons'",
+        ].join('\n'),
+      ),
+      [],
+    )
+  })
+
+  it('refuse Foldkit, the parts of Effect UI that take over the page, and namespace imports of named modules', () => {
+    const found = problems(
+      [
+        "import { Runtime } from 'foldkit'",
+        "import { Mount } from 'effect/ui'",
+        "import { HtmlServer } from 'effect/ui/html'",
+        "import { HttpRouter } from 'effect/http'",
+        "import * as Hyper from '@hyper-effect/core'",
+        "import { fileStore } from '@hyper-effect/core'",
+        "import { Extensions } from '@hyper-effect/jellyware'",
+        "import { piAgent } from '#app/agent'",
+      ].join('\n'),
+    )
+    assert.strictEqual(found.length, 8, found.join('\n'))
+    assert.include(found[0], 'may not import "foldkit"')
+    assert.include(found[1], 'may not import Mount')
+    assert.include(found[4], 'one by one')
+  })
+
+  it('allow Story and HtmlScene in tests only', () => {
+    const source = "import { Story } from 'effect/ui/testing'\nimport { HtmlScene } from 'effect/ui/html/testing'\nimport { seed } from '#app/seed'"
+    assert.deepStrictEqual(problems(source, 'page.test.ts'), [])
+    assert.strictEqual(problems(source).length, 3)
+  })
 })
 
 describe('pi guard', () => {

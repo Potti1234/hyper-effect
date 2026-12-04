@@ -1,0 +1,25 @@
+/* Minimal styling: the crease Tailwind classes are not compiled here. */
+:root { font-family: system-ui, sans-serif; color: #1c1c1f; background: #f6f6f7; }
+.page { max-width: 640px; margin: 2rem auto; padding: 0 1rem; display: grid; gap: 1rem; }
+.hint { color: #5b5b66; margin: 0; }
+.card { background: #fff; border: 1px solid #e3e3e8; border-radius: 10px; padding: 1rem 1.25rem; display: grid; gap: .75rem; justify-items: start; }
+.card h2 { font-size: 1rem; margin: 0; }
+button { font: inherit; padding: .4rem .8rem; border-radius: 6px; border: 1px solid #c9c9d1; background: #18181b; color: #fff; cursor: pointer; }
+button[aria-haspopup], [data-slot="dialog"] button[data-slot="dialog-close"] { background: #fff; color: #18181b; }
+input { font: inherit; padding: .4rem .6rem; border: 1px solid #c9c9d1; border-radius: 6px; }
+[popover] { margin: 0; border: 0; padding: 0; background: transparent; overflow: visible; }
+[data-slot="select-item"] { padding: .35rem .6rem; border-radius: 4px; cursor: default; }
+[data-slot="select-item"][data-highlighted] { background: #eef0ff; }
+[role="listbox"] { background: #fff; border: 1px solid #e3e3e8; border-radius: 8px; padding: .25rem; min-width: 10rem; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+[data-slot="dialog"] > div:first-child { position: fixed; inset: 0; background: rgb(0 0 0 / .45); }
+[data-slot="dialog"] > div:nth-child(2) { position: fixed; inset: 0; display: grid; place-items: center; padding: 1rem; }
+[data-slot="dialog"] [role="dialog"] { position: relative; background: #fff; border-radius: 10px; padding: 1.25rem; width: min(28rem, 100%); display: grid; gap: .75rem; box-shadow: 0 16px 48px rgb(0 0 0 / .2); }
+[data-slot="dialog-close"] { position: absolute; top: .75rem; right: .75rem; }
+[data-slot="dialog-close"] svg { width: 1rem; height: 1rem; }
+.note-form { display: flex; gap: .5rem; }
+
+/* Slider: the kit writes positions as custom properties. */
+[data-slot="slider-control"] { position: relative; width: 320px; height: 24px; touch-action: none; }
+[data-slot="slider-track"] { position: absolute; inset: 10px 0; background: #ddd; border-radius: 2px; }
+[data-slot="slider-range"] { position: absolute; top: 0; bottom: 0; left: var(--slider-indicator-start); width: var(--slider-indicator-size); background: #333; }
+[data-slot="slider-thumb"] { position: absolute; top: 4px; left: calc(var(--slider-thumb-position) - 8px); width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid #333; box-sizing: border-box; }

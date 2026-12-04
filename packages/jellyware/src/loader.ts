@@ -59,7 +59,7 @@ import {
    1. The new version is imported under a new generation: a resolve hook
       adds `?jellyware=<generation>` to every file under the extension's
       folder, so Node imports the whole folder again while the app's own
-      modules (and `effect`, `foldkit`, core) keep their single instance.
+      modules (and `effect`, Effect UI, core) keep their single instance.
    2. It is mounted next to the old one. Its pages and contributions shadow
       the old version's (page host and Contributions keep a stack per id).
    3. Only when it settled is the old version unmounted. A version that

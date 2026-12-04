@@ -1,6 +1,6 @@
 import { Schema as S } from 'effect'
 
-import * as Island from '@hyper-effect/island/contract'
+import * as Island from '@hyper-effect/island'
 
 /* The map island's contract, shared by the server (`map` in map.ts) and the
    browser (map.client.ts). */
@@ -45,7 +45,12 @@ export const MapEvent = S.Union([
 ])
 export type MapEvent = typeof MapEvent.Type
 
-export const PlaceMap = Island.define({ tag: 'app-map', Props: MapProps, Event: MapEvent })
+/** The island: the component (and MapLibre) load in the browser only. */
+export const PlaceMap = Island.make('app-map', {
+  Props: MapProps,
+  Event: MapEvent,
+  component: () => import('./map.client').then(module => module.PlaceMap),
+})
 
 /** A view of the world that shows every place, for a map about
  *  `width` × `height` pixels (Web Mercator, 512px tiles). */

@@ -113,7 +113,7 @@ try {
     pageFile,
     original
       .replace("['Stand-up']", "['Stand-up, version 3']")
-      .replace("h.h1([h.Class('flex-1 text-[13px] font-semibold')]", "h.h1([h.Class('flex-1 text-[13px] font-semibold text-lime-600')]"),
+      .replace("h.h1.class('flex-1 text-[13px] font-semibold')", "h.h1.class('flex-1 text-[13px] font-semibold text-lime-600')"),
   )
   check(
     'a new Tailwind class reaches the open page',

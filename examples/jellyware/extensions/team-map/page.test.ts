@@ -1,9 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Story } from 'foldkit/test'
+import { Effect } from 'effect'
+import { Story } from 'effect/ui/testing'
 
 import { SEED_MEMBERS, seed } from '#app/seed'
 
-import { Message, Move, init, update } from './page.ts'
+import { Message, Move, TeamMapPage } from './page.ts'
 import { citiesOf, openIn } from './places.ts'
 
 /* The cities from the places table, and what a browser may post. */
@@ -30,26 +31,24 @@ describe('team map', () => {
     assert.strictEqual(openIn(london), london.people.reduce((sum, person) => sum + person.open.length, 0))
   })
 
-  it('selects only cities it shows, and moves the marker only after asking', () => {
-    const shell = { me: SEED_MEMBERS[0]!, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] }
-    const model = init({ shell, cities: citiesOf(rows, SEED_MEMBERS, issues) }).model
-    Story.story(
-      update,
-      Story.given(model),
-      Story.message(Message.ClickedCity({ name: 'Atlantis' })),
-      Story.model(next => assert.isNull(next.selected)),
-      Story.message(Message.ClickedCity({ name: 'London' })),
-      Story.model(next => assert.strictEqual(next.selected, 'London')),
+  it.effect('selects only cities it shows, and moves the marker only after asking', () =>
+    Effect.gen(function* () {
+      const shell = { me: SEED_MEMBERS[0]!, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] }
+      const s = yield* Story.make(TeamMapPage, { shell, cities: citiesOf(rows, SEED_MEMBERS, issues) })
+      s.send(Message.ClickedCity({ name: 'Atlantis' }))
+      assert.isNull(s.model.selected)
+      s.send(Message.ClickedCity({ name: 'London' }))
+      assert.strictEqual(s.model.selected, 'London')
       // A picked location before "Move my marker" is ignored.
-      Story.message(Message.PickedLocation({ longitude: 13.4, latitude: 52.5 })),
-      Story.Command.expectNone(),
-      Story.message(Message.ClickedMove()),
-      Story.message(Message.PickedLocation({ longitude: 999, latitude: 52.5 })),
-      Story.Command.expectNone(),
-      Story.message(Message.PickedLocation({ longitude: 13.4, latitude: 52.5 })),
-      Story.Command.expectExact(Move({ memberId: 'ada', longitude: 13.4, latitude: 52.5 })),
-      Story.model(next => assert.isFalse(next.moving)),
-      Story.Command.resolve(Move, Message.FinishedMove({ message: 'Moved your marker.' })),
-    )
-  })
+      s.send(Message.PickedLocation({ longitude: 13.4, latitude: 52.5 })).expectNone()
+      s.send(Message.ClickedMove())
+        .send(Message.PickedLocation({ longitude: 999, latitude: 52.5 }))
+        .expectNone()
+        .send(Message.PickedLocation({ longitude: 13.4, latitude: 52.5 }))
+        .expectExact(Move.make({ memberId: 'ada', longitude: 13.4, latitude: 52.5 }))
+      assert.isFalse(s.model.moving)
+      s.resolve(Move, 'Moved your marker.')
+      assert.strictEqual(s.model.notice, 'Moved your marker.')
+    }).pipe(Effect.scoped),
+  )
 })

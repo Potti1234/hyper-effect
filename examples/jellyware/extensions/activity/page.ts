@@ -1,10 +1,9 @@
-import { Clock, Effect, Match as M, Schema as S, Stream } from 'effect'
-import { Subscription, type Update } from 'foldkit'
-import type { Document, Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
+import { Clock, Effect, Schema as S, Stream } from 'effect'
+import { Head, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import { type Program, region } from '@hyper-effect/core'
-import { type Contributions, islandView } from '@hyper-effect/jellyware'
+import { type PageRequest, page } from '@hyper-effect/core'
+import { islandView } from '@hyper-effect/jellyware'
 
 import { Activity, Issue, Member, formatDateTime } from '#app/domain'
 import { Shell, frame, loadShell, shellChanges } from '#app/extensions'
@@ -27,18 +26,24 @@ const Data = S.Struct({
 })
 type Data = typeof Data.Type
 
+export const Props = S.Struct({
+  shell: Shell,
+  data: Data,
+  /** The address of the calendar's frame, for the version that runs. */
+  calendarSrc: S.String,
+})
+export type Props = typeof Props.Type
+
 export const Model = S.Struct({ shell: Shell, data: Data, selected: S.NullOr(S.String) })
 export type Model = typeof Model.Type
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   ClickedDay: { date: S.String },
   ClickedClear: {},
   GotData: { data: Data },
   GotShell: { shell: Shell },
 })
 export type Message = typeof Message.Type
-export const ClientMessage = S.Union([Message.ClickedClear])
-export type ClientMessage = typeof ClientMessage.Type
 
 export const dataOf = (state: WorkspaceState, now: number): Data => ({
   days: daysOf(state.activity, now, WEEKS),
@@ -47,137 +52,143 @@ export const dataOf = (state: WorkspaceState, now: number): Data => ({
   members: state.members,
 })
 
-type Flags = Readonly<{ shell: Shell; data: Data }>
+// SUBSCRIPTIONS
 
-export const update = (model: Model, message: Message): Update.Return<Model, Message> =>
-  M.value(message).pipe(
-    M.withReturnType<Update.Return<Model, Message>>(),
-    M.tagsExhaustive({
-      // From the island (a browser posts it): only a day the calendar shows.
-      ClickedDay: ({ date }) =>
-        model.data.days.some(day => day.date === date) ? { model: { ...model, selected: model.selected === date ? null : date } } : { model },
-      ClickedClear: () => ({ model: { ...model, selected: null } }),
-      GotData: ({ data }) => ({ model: { ...model, data } }),
-      GotShell: ({ shell }) => ({ model: { ...model, shell } }),
-    }),
-  )
+const shellUpdates = (memberId: string) =>
+  Subscription.make('shell', memberId, memberId => shellChanges(memberId).pipe(Stream.map(shell => Message.GotShell({ shell }))))
 
-export const subscriptions = Subscription.make<Model, Message, Workspace | Contributions>()(entry => ({
-  shell: entry(
-    { memberId: S.String },
-    {
-      modelToDependencies: model => ({ memberId: model.shell.me.id }),
-      dependenciesToStream: ({ memberId }) => shellChanges(memberId).pipe(Stream.map(shell => Message.GotShell({ shell }))),
-    },
-  ),
-  data: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Stream.unwrap(
-          Workspace.use(workspace =>
-            Effect.succeed(
-              workspace.changes.pipe(
-                Stream.mapEffect(state => Effect.map(Clock.currentTimeMillis, now => dataOf(state, now))),
-                Stream.map(data => Message.GotData({ data })),
-              ),
-            ),
-          ),
+const dataUpdates = Subscription.make(
+  'data',
+  Stream.unwrap(
+    Workspace.use(workspace =>
+      Effect.succeed(
+        workspace.changes.pipe(
+          Stream.mapEffect(state => Effect.map(Clock.currentTimeMillis, now => dataOf(state, now))),
+          Stream.map(data => Message.GotData({ data })),
         ),
-    },
+      ),
+    ),
   ),
-}))
+)
 
-const dayList = (model: Model, h: HtmlBuilder<Message>): Html => {
+// VIEW
+
+const dayList = (h: Html.H<Message>, model: Model) => {
   const entries = model.selected === null ? [] : activityOn(model.data.activity, model.selected)
-  return h.section(
-    [h.Id('activity-day'), h.Class('rounded-lg border bg-card p-4')],
-    model.selected === null
-      ? [h.p([h.Class('text-[13px] text-muted-foreground')], ['Click a day in the calendar to see what happened.'])]
-      : [
-          h.div(
-            [h.Class('mb-2 flex items-center gap-2')],
-            [
-              h.h2([h.Class('flex-1 text-[13px] font-semibold')], [`${entries.length} change${entries.length === 1 ? '' : 's'} on ${model.selected}`]),
-              h.button([h.Id('activity-clear'), h.Type('button'), h.OnClick(Message.ClickedClear()), h.Class('rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-accent')], ['Clear']),
-            ],
-          ),
-          h.ul(
-            [h.Class('flex flex-col')],
-            entries.slice(0, 50).map(entry => {
-              const issue = model.data.issues.find(each => each.id === entry.issueId)
-              const actor = model.data.members.find(each => each.id === entry.actorId)
-              return h.li(
-                [h.Class('flex items-baseline gap-2 py-1 text-[12.5px]')],
-                [
-                  h.span([h.Class('w-28 shrink-0 text-[11px] text-muted-foreground tabular-nums')], [formatDateTime(entry.at)]),
-                  h.span([h.Class('min-w-0 flex-1')], [
-                    h.span([h.Class('font-medium')], [actor?.name ?? 'Someone']),
-                    ` ${entry.text}`,
-                    ...(issue === undefined
-                      ? []
-                      : [' · ', h.a([h.Href(`/issue/${issue.identifier}`), h.Class('text-muted-foreground hover:underline')], [`${issue.identifier} ${issue.title}`])]),
-                  ]),
-                ],
-              )
-            }),
-          ),
-        ],
-  )
+  return h.section
+    .attr('id', 'activity-day')
+    .class('rounded-lg border bg-card p-4')
+    .children(
+      ...(model.selected === null
+        ? [h.p.class('text-[13px] text-muted-foreground').children('Click a day in the calendar to see what happened.')]
+        : [
+            h.div
+              .class('mb-2 flex items-center gap-2')
+              .children(
+                h.h2
+                  .class('flex-1 text-[13px] font-semibold')
+                  .children(`${entries.length} change${entries.length === 1 ? '' : 's'} on ${model.selected}`),
+                h.button
+                  .attrs({ id: 'activity-clear', type: 'button' })
+                  .on('click', Message.ClickedClear())
+                  .class('rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-accent')
+                  .children('Clear'),
+              ),
+            h.ul.class('flex flex-col').children(
+              entries.slice(0, 50).map(entry => {
+                const issue = model.data.issues.find(each => each.id === entry.issueId)
+                const actor = model.data.members.find(each => each.id === entry.actorId)
+                return h.li
+                  .class('flex items-baseline gap-2 py-1 text-[12.5px]')
+                  .children(
+                    h.span.class('w-28 shrink-0 text-[11px] text-muted-foreground tabular-nums').children(formatDateTime(entry.at)),
+                    h.span
+                      .class('min-w-0 flex-1')
+                      .children(
+                        h.span.class('font-medium').children(actor?.name ?? 'Someone'),
+                        ` ${entry.text}`,
+                        ...(issue === undefined
+                          ? []
+                          : [
+                              ' · ',
+                              h.a
+                                .attr('href', `/issue/${issue.identifier}`)
+                                .class('text-muted-foreground hover:underline')
+                                .children(`${issue.identifier} ${issue.title}`),
+                            ]),
+                      ),
+                  )
+              }),
+            ),
+          ]),
+    )
 }
 
-export const makeProgram = (calendarSrc: string): Program<Model, Message, ClientMessage, Flags, Workspace | Contributions> => ({
-  name: 'activity',
-  Model,
-  ClientMessage,
-  flags: request =>
-    Effect.gen(function* () {
-      const shell = yield* loadShell(request)
-      const state = yield* Workspace.use(workspace => workspace.current)
-      return { shell, data: dataOf(state, yield* Clock.currentTimeMillis) }
-    }),
-  init: flags => ({ model: { ...flags, selected: null } }),
-  update,
-  view: (model, h): Document => ({
-    title: 'Activity · Linear',
-    body: frame(
+// COMPONENT
+
+export const ActivityPage = Html.component({
+  name: 'ActivityPage',
+  props: Props,
+  model: Model,
+  message: Message,
+}).make({
+  init: $ => ({ shell: $.props.shell, data: $.props.data, selected: null }),
+  update: ($, message) => {
+    const model = $.model
+    return Message.match(message, {
+      // From the island (a browser posts it): only a day the calendar shows.
+      ClickedDay: ({ date }) =>
+        model.data.days.some(day => day.date === date) ? $.evolve({ selected: model.selected === date ? null : date }) : model,
+      ClickedClear: () => $.evolve({ selected: null }),
+      GotData: ({ data }) => $.evolve({ data }),
+      GotShell: ({ shell }) => $.evolve({ shell }),
+    })
+  },
+  subscriptions: $ => [shellUpdates($.model.shell.me.id), dataUpdates],
+  head: () => [Head.title('Activity · Linear')],
+  view: (h, model) =>
+    frame(
+      h,
       model.shell,
       PATH,
-      [
-        h.header([h.Class('flex h-11 shrink-0 items-center border-b px-4')], [h.h1([h.Class('text-[13px] font-semibold')], ['Activity'])]),
-        h.div(
-          [h.Class('flex-1 overflow-y-auto p-4')],
-          [
-            region(h, {
-              id: 'activity-calendar',
-              deps: [model.data.days, model.selected],
-              render: () =>
-                h.section(
-                  [h.Id('activity-calendar'), h.Class('mb-4 rounded-lg border bg-card p-4')],
-                  [
-                    h.h2([h.Class('text-[13px] font-semibold')], ['The last 20 weeks']),
-                    islandView(
-                      Calendar,
-                      {
-                        id: 'activity-calendar-island',
-                        src: calendarSrc,
-                        label: 'Activity per day',
-                        props: { days: model.data.days, selected: model.selected },
-                        onEvent: event => Message.ClickedDay({ date: event.date }),
-                      },
-                      h,
-                    ),
-                  ],
-                ),
-            }),
-            region(h, { id: 'activity-day', deps: [model.selected, model.data.activity], render: () => dayList(model, h) }),
-          ],
+      h.header
+        .class('flex h-11 shrink-0 items-center border-b px-4')
+        .children(h.h1.class('text-[13px] font-semibold').children('Activity')),
+      h.div
+        .class('flex-1 overflow-y-auto p-4')
+        .children(
+          h.section
+            .attr('id', 'activity-calendar')
+            .class('mb-4 rounded-lg border bg-card p-4')
+            .children(
+              h.h2.class('text-[13px] font-semibold').children('The last 20 weeks'),
+              islandView(
+                Calendar,
+                {
+                  id: 'activity-calendar-island',
+                  src: h.props.calendarSrc,
+                  label: 'Activity per day',
+                  props: { days: model.data.days, selected: model.selected },
+                  onEvent: event => Message.ClickedDay({ date: event.date }),
+                },
+                h,
+              ),
+            ),
+          dayList(h, model),
         ),
-      ],
-      h,
     ),
-  }),
-  subscriptions,
-  snapshotDeps: model => [model.selected],
 })
+
+/** The page, with the address of the calendar's frame for the version that
+ *  runs (`ExtensionIslands.src('calendar')`). */
+export const makePage = (calendarSrc: string) =>
+  page({
+    name: 'activity',
+    component: ActivityPage,
+    props: (request: PageRequest) =>
+      Effect.gen(function* () {
+        const shell = yield* loadShell(request)
+        const state = yield* Workspace.use(workspace => workspace.current)
+        return { shell, data: dataOf(state, yield* Clock.currentTimeMillis), calendarSrc } satisfies Props
+      }),
+  })

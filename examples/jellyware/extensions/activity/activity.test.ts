@@ -1,12 +1,13 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Story } from 'foldkit/test'
+import { Effect } from 'effect'
+import { Story } from 'effect/ui/testing'
 
 import { SEED_MEMBERS, seed } from '#app/seed'
 
-import { Emit, Message as CalendarMessage, init as initCalendar, stepOf, update as updateCalendar } from './calendar.ts'
+import { CalendarGrid, Message as CalendarMessage, stepOf } from './calendar.ts'
 import { CalendarEvent } from './contract.ts'
 import { DAY, activityOn, daysOf } from './days.ts'
-import { Message, dataOf, update } from './page.ts'
+import { ActivityPage, Message, dataOf } from './page.ts'
 
 /* The days of the calendar, the island's keys and clicks, and what the
    page accepts from it. */
@@ -36,34 +37,43 @@ describe('activity days', () => {
 
 describe('calendar island (Story)', () => {
   const days = daysOf(state.activity, now, 2)
-  it('moves with the keys and reports the day clicked', () => {
-    Story.story(
-      updateCalendar,
-      Story.given(initCalendar({ days, selected: null }).model),
-      Story.message(CalendarMessage.PressedKey({ key: 'ArrowLeft' })),
-      Story.model(next => assert.strictEqual(next.active, days.length - 1 - 7)),
-      Story.message(CalendarMessage.PressedKey({ key: 'ArrowUp' })),
-      Story.model(next => assert.strictEqual(next.active, days.length - 9)),
-      Story.message(CalendarMessage.PressedKey({ key: 'Enter' })),
-      Story.Command.expectExact(Emit({ event: CalendarEvent.members[0].make({ date: days[days.length - 9]!.date }) })),
-      Story.Command.resolve(Emit, CalendarMessage.CompletedEmit()),
-    )
-  })
+  it.effect('moves with the keys and reports the day clicked', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CalendarGrid, { days, selected: null })
+      s.send(CalendarMessage.PressedKey({ key: 'ArrowLeft' }))
+      assert.strictEqual(s.model.active, days.length - 1 - 7)
+      s.send(CalendarMessage.PressedKey({ key: 'ArrowUp' }))
+      assert.strictEqual(s.model.active, days.length - 9)
+      s.send(CalendarMessage.PressedKey({ key: 'Enter' })).emitted(CalendarEvent.members[0].make({ date: days[days.length - 9]!.date }))
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('reports a clicked day, and forgets a day new props no longer have', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CalendarGrid, { days, selected: null })
+      s.send(CalendarMessage.ClickedDay({ index: 3 })).emitted(CalendarEvent.members[0].make({ date: days[3]!.date }))
+      assert.strictEqual(s.model.active, 3)
+      // A day the calendar does not have reports nothing.
+      s.send(CalendarMessage.ClickedDay({ index: days.length }))
+      // With fewer days the active one is gone: Enter reports nothing.
+      s.props({ days: days.slice(0, 2), selected: null }).send(CalendarMessage.PressedKey({ key: 'Enter' }))
+      assert.strictEqual(s.current.emitted.length, 0)
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('activity page (Story)', () => {
-  it('selects only days the calendar shows', () => {
-    const shell = { me: SEED_MEMBERS[0]!, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] }
-    const data = dataOf({ ...state, version: 0, members: SEED_MEMBERS }, now)
-    Story.story(
-      update,
-      Story.given({ shell, data, selected: null }),
-      Story.message(Message.ClickedDay({ date: '1999-01-01' })),
-      Story.model(next => assert.isNull(next.selected)),
-      Story.message(Message.ClickedDay({ date: '2026-11-25' })),
-      Story.model(next => assert.strictEqual(next.selected, '2026-11-25')),
-      Story.message(Message.ClickedClear()),
-      Story.model(next => assert.isNull(next.selected)),
-    )
-  })
+  it.effect('selects only days the calendar shows', () =>
+    Effect.gen(function* () {
+      const shell = { me: SEED_MEMBERS[0]!, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] }
+      const data = dataOf({ ...state, version: 0, members: SEED_MEMBERS }, now)
+      const s = yield* Story.make(ActivityPage, { shell, data, calendarSrc: '/_jellyware/islands/activity/calendar/1/' })
+      s.send(Message.ClickedDay({ date: '1999-01-01' }))
+      assert.isNull(s.model.selected)
+      s.send(Message.ClickedDay({ date: '2026-11-25' }))
+      assert.strictEqual(s.model.selected, '2026-11-25')
+      s.send(Message.ClickedClear())
+      assert.isNull(s.model.selected)
+    }).pipe(Effect.scoped),
+  )
 })

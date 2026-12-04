@@ -53,13 +53,16 @@ export {
 export { type DataSlot, dataSlot } from './data-slot.ts'
 export { DataError, DataSummary, ExtensionData, type Row, type SqlValue, migrationsCheck } from './data.ts'
 export { type CheckOptions, packageImports, testsCheck, typecheckCheck } from './checks.ts'
-export { type IslandSpec, HOST_TAG, defineIsland, islandPorts } from './islands/contract.ts'
+export { type IslandSpec, FRAME_PATH, MOUNT_NAME, defineIsland } from './islands/contract.ts'
+export { IslandFrame } from './islands/host.ts'
 export { ExtensionIslands, type IslandViewConfig, islandView } from './islands/view.ts'
 export { IslandBuildError, buildIsland, errorRoute, framePage, frameRoute, frameSrc } from './islands/build.ts'
 export { DiffLine, FileDiff, diffFolders, diffLines } from './diff.ts'
 export {
   DEFAULT_GLOBALS,
   DEFAULT_NAMES,
+  EFFECT_UI_IMPORTS,
+  EFFECT_UI_TEST_IMPORTS,
   type ImportRules,
   type NamedImports,
   checkFolder,

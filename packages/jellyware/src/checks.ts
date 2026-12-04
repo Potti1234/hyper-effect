@@ -10,6 +10,17 @@ import ts from 'typescript'
 import type { Check } from './changes.ts'
 import { isTestFile } from './imports.ts'
 
+/** Every `node_modules` and `node_modules/@types` from `directory` up to
+ *  the file system's root, nearest first, as Node resolves packages. */
+const typeRootsOf = (directory: string): Array<string> => {
+  const roots: Array<string> = []
+  for (let at = directory; ; at = dirname(at)) {
+    const modules = join(at, 'node_modules')
+    if (existsSync(modules)) roots.push(slash(join(modules, '@types')), slash(modules))
+    if (dirname(at) === at) return roots
+  }
+}
+
 /* The checks most apps give the change pipeline: a typecheck of the changed
    extensions against the app, and their own tests. A run's snapshot may lie
    anywhere (`workDirectory`), so the configurations they write resolve
@@ -118,8 +129,9 @@ export const typecheckCheck = (options: CheckOptions): Check => ({
                 incremental: true,
                 tsBuildInfoFile: slash(join(resolve(options.workDirectory), 'tsc.tsbuildinfo')),
                 // From the app, wherever the snapshot is (`@types/node`, and
-                // type packages such as `vite/client`).
-                typeRoots: [slash(join(app, 'node_modules', '@types')), slash(join(app, 'node_modules'))],
+                // type packages such as `vite/client`): its own node_modules
+                // and those above it, where a workspace's packages are hoisted.
+                typeRoots: typeRootsOf(app),
                 paths,
               },
               include: changed.map(id => `${slash(relative(runDirectory, join(snapshot, id)))}/**/*`),

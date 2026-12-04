@@ -25,13 +25,11 @@
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
-    "effect": "~4.1.0",
-    "foldkit": "~0.170.0"
+    "effect": "~4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.1.2",
-    "effect": "4.1.2",
-    "foldkit": "0.170.0",
+    "@effect/vitest": "4.2.0",
+    "effect": "4.2.0",
     "vitest": "^5.0.5"
   }
 }

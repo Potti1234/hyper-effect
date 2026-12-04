@@ -1,8 +1,11 @@
+import { fileURLToPath } from 'node:url'
+
 import { Effect, type Layer, Schema as S, type Scope, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
-import { type Options, type PageRequest, PageHost, region, secretFromEnvironment } from '@hyper-effect/core'
+import { type Options, type PageRequest, PageHost, secretFromEnvironment } from '@hyper-effect/core'
 import {
   type Badge,
   Contributions,
@@ -15,8 +18,6 @@ import {
   type SlotContent,
   type SlotInfo,
 } from '@hyper-effect/jellyware'
-
-import { cn } from '@/lib/utils'
 
 import { principal, requireUser } from './auth'
 import { Member, type Role, isClosed } from './domain'
@@ -139,7 +140,7 @@ export const CUSTOMIZATIONS: ReadonlyArray<Customization> = [
     where: 'A page of its own at a new path, with an entry in the sidebar under Extensions.',
     seeAt: '/standup',
     slot: null,
-    how: 'Mount a hyper-effect program with `PageHost.mount(program, { ...pageOptions, path })` and add `Contributions.nav({ id, label, href, icon })`. `standup/` is the reference.',
+    how: 'Mount a hyper-effect page (an Effect UI component, `page({ name, component, props })` from `@hyper-effect/core`) with `PageHost.mount(page, { ...pageOptions, path })` and add `Contributions.nav({ id, label, href, icon })`. `standup/` is the reference.',
     example: 'Add a page that lists the issues nobody is assigned to, grouped by team, with an entry in the sidebar.',
   },
   {
@@ -184,7 +185,7 @@ export const CUSTOMIZATIONS: ReadonlyArray<Customization> = [
     where: 'On any page of an extension: line, area and bar charts with a tooltip for every series, a legend, a table view and clicks.',
     seeAt: '/progress',
     slot: null,
-    how: "Render `chart({ id, kind: 'line' | 'area' | 'bar', label, x, series, stacked?, unit?, decimals?, height?, onClick? }, h)` from `#app/widgets/chart` in a page's view: `x` are the x positions (labels, or dates as yyyy-mm-dd), `series` at most eight `{ id, label, values }` with one value (or null) per x. It runs in the browser (an island the app ships): hover, tooltips, the legend and the table view need no code. `onClick` turns a click on an x position (or a bar: `point.series`) into a Message; check it in update like anything a browser posts. `progress/` is the reference.",
+    how: "Render `chart({ id, kind: 'line' | 'area' | 'bar', label, x, series, stacked?, unit?, decimals?, height?, onClick? }, h)` from `#app/widgets/chart` in a page's view: `x` are the x positions (labels, or dates as yyyy-mm-dd), `series` at most eight `{ id, label, values }` with one value (or null) per x. It runs in the browser (an island the app ships, an Effect UI component): hover, tooltips, the legend and the table view need no code. `onClick` turns a click on an x position (or a bar: `point.series`) into a Message; check it in update like anything a browser posts. `progress/` is the reference.",
     example: 'Add a page with a bar chart of the issues created per week over the last twelve weeks, one series per team; a click on a week lists its issues.',
   },
   {
@@ -193,7 +194,7 @@ export const CUSTOMIZATIONS: ReadonlyArray<Customization> = [
     where: 'On any page of an extension: places as markers with a tooltip, panning and zooming, clicks on places and picked locations.',
     seeAt: '/team-map',
     slot: null,
-    how: "Render `map({ id, label, places, selectedId?, center?, zoom?, height?, onClickPlace?, onPick? }, h)` from `#app/widgets/map` in a page's view: a place is `{ id, longitude, latitude, title, details?, badge?, tone? }` (its tooltip shows the title and details). It runs in the browser (an island the app ships, MapLibre with OpenFreeMap tiles) and fits every place unless given a center. `onClickPlace` and `onPick` turn clicks into Messages; check them in update. Coordinates the app does not have go into the extension's own table. `team-map/` is the reference.",
+    how: "Render `map({ id, label, places, selectedId?, center?, zoom?, height?, onClickPlace?, onPick? }, h)` from `#app/widgets/map` in a page's view: a place is `{ id, longitude, latitude, title, details?, badge?, tone? }` (its tooltip shows the title and details). It runs in the browser (an island the app ships: crease's MapLibre map with OpenFreeMap tiles, in an Effect UI component) and fits every place unless given a center. `onClickPlace` and `onPick` turn clicks into Messages; check them in update. Coordinates the app does not have go into the extension's own table. `team-map/` is the reference.",
     example: 'Add a map of the customers we support, kept in a table of the extension, with the number of open issues per customer on each marker.',
   },
   {
@@ -202,7 +203,7 @@ export const CUSTOMIZATIONS: ReadonlyArray<Customization> = [
     where: 'Anything the charts and maps do not cover (a calendar, a canvas, a drag and drop board), in a frame on an extension page.',
     seeAt: '/activity',
     slot: null,
-    how: "Declare `\"islands\": { \"<name>\": \"<name>.island.ts\" }` in extension.json. The island is a Foldkit program like the app's widgets: a contract `defineIsland({ name, Props, Event })` (from `@hyper-effect/jellyware/island`), a program with `ports: islandPorts(Contract)`, and an entry `<name>.island.ts` that calls `runIsland(Contract, (container, props) => Runtime.makeElement({ ..., ports, container }))`. The app bundles it for each version and runs it in a sandboxed frame without network, cookies or access to the page: the page sends it props, it sends back events. On the page: `const src = yield* (yield* ExtensionIslands).src('<name>')` while building, then `islandView(Contract, { id, src, label, props, onEvent }, h)` in the view; check its events in update. Keep the program in its own module so tests can import it (the entry starts it). `activity/` is the reference.",
+    how: "Declare `\"islands\": { \"<name>\": \"<name>.island.ts\" }` in extension.json. The island is an Effect UI component like the app's widgets: a contract `defineIsland({ name, Props, Event })` (from `@hyper-effect/jellyware/island`), a component `Html.component({ name, props: Contract.Props, model, message, events: Contract.Event })` that gets new props as `$.props` and sends events with `$.emit(event)`, and an entry `<name>.island.ts` that calls `runIsland(Contract, Component)`. The app bundles it for each version and runs it in a sandboxed frame without network, cookies or access to the page: the page sends it props, it sends back events. On the page: `const src = yield* (yield* ExtensionIslands).src('<name>')` while building, then `islandView(Contract, { id, src, label, props, onEvent }, h)` in the view; check its events in update. Keep the component in its own module so tests can import it (the entry starts it). `activity/` is the reference.",
     example: 'Add a page with a board of the open issues as cards that I can drag between the columns Now, Next and Later; the order is kept in a table of the extension.',
   },
 ]
@@ -227,8 +228,9 @@ export const isAdmin = (member: Member): boolean => member.role === 'admin'
  *  included: add `path`. */
 export const pageOptions: Options = {
   stylesheets: ['/styles.css'],
-  // The islands bundle: the widgets in src/app/widgets (charts, maps).
-  scripts: ['/assets/islands.js'],
+  // The browser half: the kit, the list's J/K, the widgets in
+  // src/app/widgets (charts, maps) and the host of extensions' islands.
+  client: { entry: fileURLToPath(new URL('../client.ts', import.meta.url)) },
   // The map widget's tiles and style (OpenFreeMap).
   contentSecurityPolicy: { directives: { 'connect-src': ['https://tiles.openfreemap.org'] } },
   // Sessions belong to the signed-in user; signing out ends them.
@@ -288,26 +290,18 @@ export const shellChanges = (memberId: string): Stream.Stream<Shell, never, Work
 
 /** The app's frame around an extension page: the sidebar, with `active`
  *  highlighted, and `content` beside it. */
-export const frame = <Msg>(shell: Shell, active: string, content: ReadonlyArray<Html>, h: HtmlBuilder<Msg>): Html =>
-  h.div(
-    [h.Id('app'), h.Class(cn('flex h-screen overflow-hidden bg-background text-foreground', shell.me.isDark && 'dark'))],
-    [
-      region(h, {
-        id: 'sidebar',
-        deps: [shell.me, shell.counts, shell.nav, active],
-        render: () =>
-          sidebar(
-            {
-              me: shell.me,
-              active,
-              counts: shell.counts,
-              extensions: shell.nav,
-              onCreate: { href: '/issues?new=1' },
-              isDark: shell.me.isDark,
-            },
-            h,
-          ),
+export const frame = <Msg>(h: Html.H<Msg>, shell: Shell, active: string, ...content: ReadonlyArray<View.Content<Msg>>) =>
+  h.div
+    .attr('id', 'app')
+    .class('flex h-screen overflow-hidden bg-background text-foreground', shell.me.isDark && 'dark')
+    .children(
+      sidebar(h, {
+        me: shell.me,
+        active,
+        counts: shell.counts,
+        extensions: shell.nav,
+        onCreate: { href: '/issues?new=1' },
+        isDark: shell.me.isDark,
       }),
-      h.main([h.Class('flex min-w-0 flex-1 flex-col bg-background')], content),
-    ],
-  )
+      h.main.class('flex min-w-0 flex-1 flex-col bg-background').children(...content),
+    )

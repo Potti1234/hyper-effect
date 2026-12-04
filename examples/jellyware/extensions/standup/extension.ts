@@ -16,7 +16,7 @@ export default extension(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const pages = yield* PageHost
-      yield* pages.mount(Standup.program, { ...pageOptions, path: Standup.PATH })
+      yield* pages.mount(Standup.page, { ...pageOptions, path: Standup.PATH })
       const contributions = yield* Contributions
       yield* contributions.nav({ id: 'standup', label: 'Stand-up', href: Standup.PATH, icon: 'coffee' })
       yield* issuesPalette('standup', () =>

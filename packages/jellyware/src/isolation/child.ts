@@ -184,7 +184,10 @@ export const runChild = (extension: unknown, services: ReadonlyArray<RemoteServi
     const pageHost = PageHost.of({
       mount: (page, options = {}) =>
         Effect.gen(function* () {
-          const { routes, drain } = yield* servedPage(page, options)
+          // This process can't build a client: the page gets the one the
+          // server builds for extensions' pages.
+          const client = { path: yield* peer.call('pages.client').pipe(Effect.orDie, Effect.flatMap(decodeOrDie(S.String))) }
+          const { routes, drain } = yield* servedPage(page, { ...options, client })
           const web = HttpRouter.toWebHandler(
             Layer.effectDiscard(Effect.flatMap(HttpRouter.HttpRouter, router => router.addAll(routes))).pipe(Layer.provide(HttpServer.layerServices)),
             { disableLogger: true },
@@ -199,7 +202,7 @@ export const runChild = (extension: unknown, services: ReadonlyArray<RemoteServi
           // A refused route (a path another page serves) fails the mount here.
           yield* peer.scoped('pages.mount', [{ mountId, name: page.name, paths }]).pipe(Effect.orDie)
         }),
-      mountRoutes: () => Effect.die(new Error('An extension in its own process mounts programs, not routes.')),
+      mountRoutes: () => Effect.die(new Error('An extension in its own process mounts pages, not routes.')),
       names: Effect.orDie(peer.call('pages.names')).pipe(Effect.flatMap(decodeOrDie(S.Array(S.String)))),
       pages: Effect.orDie(peer.call('pages.pages')).pipe(Effect.flatMap(decodeOrDie(S.Array(HostedPage)))),
     })

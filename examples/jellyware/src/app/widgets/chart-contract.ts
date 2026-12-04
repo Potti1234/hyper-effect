@@ -1,6 +1,6 @@
 import { Schema as S } from 'effect'
 
-import * as Island from '@hyper-effect/island/contract'
+import * as Island from '@hyper-effect/island'
 
 /* The chart island's contract: what a page sends it (props) and what it
    reports (events). Shared by the server (`chart` in chart.ts) and the
@@ -48,7 +48,12 @@ export const ChartEvent = S.Union([
 ])
 export type ChartEvent = typeof ChartEvent.Type
 
-export const Chart = Island.define({ tag: 'app-chart', Props: ChartProps, Event: ChartEvent })
+/** The island: the component loads in the browser only, as its own chunk. */
+export const Chart = Island.make('app-chart', {
+  Props: ChartProps,
+  Event: ChartEvent,
+  component: () => import('./chart.client').then(module => module.Chart),
+})
 
 /** The most series a chart shows; more must be folded into "Other". */
 export const MAX_SERIES = 8

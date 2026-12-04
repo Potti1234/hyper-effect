@@ -4,7 +4,7 @@ import { Layer, Stream } from 'effect'
 import { StylesheetChanges } from '../src/server'
 import { openPage, openStream, readUntil, serve } from '../src/testing'
 
-import { program } from './fixtures/greeter'
+import { named } from './fixtures/greeter'
 
 /* StylesheetChanges: open pages switch stylesheets when the app's CSS is
    rebuilt while the server runs. */
@@ -12,7 +12,7 @@ import { program } from './fixtures/greeter'
 describe('stylesheet changes', () => {
   it('marks the page’s stylesheets as replaceable and sends new ones on the stream', async () => {
     const served = serve(
-      { ...program, name: 'styled' },
+      named('styled'),
       { stylesheets: ['/styles.css'] },
       undefined,
       Layer.succeed(StylesheetChanges, Stream.make(['/styles.css?v=2'])),
@@ -20,23 +20,21 @@ describe('stylesheet changes', () => {
     try {
       const page = await openPage(served.handler)
       assert.include(page.html, '<link rel="stylesheet" href="/styles.css" data-hyper-style>')
-      assert.include(page.html, 'window.hyperStyles?.($_hs)')
       const stream = await openStream(served.handler, page)
       const events = await readUntil(stream, 'styles.css?v=2')
-      assert.include(events, 'datastar-patch-signals')
-      assert.include(events, '_hs')
+      assert.include(events, 'event: datastar-hyper-styles\ndata: hrefs ["/styles.css?v=2"]')
     } finally {
       await served.dispose()
     }
   })
 
   it('sends nothing when the app provides no changes', async () => {
-    const served = serve({ ...program, name: 'plain' }, { stylesheets: ['/styles.css'] })
+    const served = serve(named('plain'), { stylesheets: ['/styles.css'] })
     try {
       const page = await openPage(served.handler)
       const stream = await openStream(served.handler, page)
-      const events = await readUntil(stream, 'hyper-effect (0)')
-      assert.notInclude(events, '_hs')
+      const events = await readUntil(stream, 'data: title')
+      assert.notInclude(events, 'datastar-hyper-styles')
     } finally {
       await served.dispose()
     }

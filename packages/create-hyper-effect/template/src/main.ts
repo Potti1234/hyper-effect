@@ -11,7 +11,8 @@ import * as TaskPage from '@/app/tasks/page'
 import { Tasks } from '@/app/tasks/store'
 
 /* The server: one hyper-effect layer per page, plain routes for sign-in and
-   the stylesheet, the app's services, and the session snapshot store.
+   the stylesheet, the Commands the page issues, the app's services, and the
+   session snapshot store.
 
    Environment:
    - PORT (default 4000)
@@ -30,12 +31,13 @@ const page: Hyper.Options = {
 }
 
 const Routes = Layer.mergeAll(
-  Hyper.layer(TaskPage.program, { ...page, path: '/' }),
+  Hyper.layer(TaskPage.page, { ...page, path: '/' }),
   Auth.routes,
   HttpRouter.add('GET', '/styles.css', HttpServerResponse.file(publicFile('styles.css'), { contentType: 'text/css' })),
 )
 
 HttpRouter.serve(Routes).pipe(
+  Layer.provide(TaskPage.commands),
   Layer.provide([
     Tasks.layer,
     // Session snapshots on disk: restart the server and open pages carry on.

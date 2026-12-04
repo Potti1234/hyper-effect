@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url'
 import * as Hyper from '@hyper-effect/core'
 
 import * as Auth from '@/app/auth'
+import * as Commands from '@/app/commands'
 import * as IssuePage from '@/app/issue/page'
 import * as Issues from '@/app/issues/page'
 import * as Store from '@/app/store'
 
 /* The server: one hyper-effect layer per page, plain routes for sign-in and
-   static files, the app's services, and the session snapshot store.
+   static files, the Commands the pages issue, the app's services, and the session snapshot store.
 
    Environment:
    - PORT (default 4100)
@@ -27,19 +28,22 @@ const page: Hyper.Options = {
   stylesheets: ['/styles.css'],
   // Sessions belong to the signed-in user; signing out ends them.
   principal: Auth.principal,
+  // The client bundle: core's client, the kit, and the list's local selection.
+  client: { entry: fileURLToPath(new URL('./client.ts', import.meta.url)) },
   snapshotSecret: Hyper.secretFromEnvironment('HYPER_SNAPSHOT_SECRET', 'dev-snapshot-secret, set HYPER_SNAPSHOT_SECRET'),
 }
 
 const Routes = Layer.mergeAll(
   // Resting on a link to another page prefetches it (no session until followed).
-  Hyper.layer(Issues.program, { ...page, path: '/team/:team', paths: Issues.paths, prefetch: ['/issue/*'] }),
-  Hyper.layer(IssuePage.program, { ...page, path: '/issue/:identifier', prefetch: ['/team/*', '/my-issues', '/issues'] }),
+  Hyper.layer(Issues.page, { ...page, path: '/team/:team', paths: Issues.paths, prefetch: ['/issue/*'] }),
+  Hyper.layer(IssuePage.page, { ...page, path: '/issue/:identifier', prefetch: ['/team/*', '/my-issues', '/issues'] }),
   HttpRouter.add('GET', '/', HttpServerResponse.redirect('/team/ENG', { status: 303 })),
   Auth.routes,
   HttpRouter.add('GET', '/styles.css', HttpServerResponse.file(publicFile('styles.css'), { contentType: 'text/css' })),
 )
 
 HttpRouter.serve(Routes).pipe(
+  Layer.provide(Commands.layer),
   Layer.provide([
     Store.layer,
     // Session snapshots on disk: restart the server and open pages carry on.

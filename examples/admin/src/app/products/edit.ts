@@ -1,19 +1,15 @@
-import { Effect, Match as M, Schema as S, Stream } from 'effect'
-import { Command, Subscription, type Update } from 'foldkit'
-import * as FoldkitFile from 'foldkit/file'
-import type { Document, Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import * as Navigation from 'foldkit/navigation'
+import { Effect, Schema as S, Stream } from 'effect'
+import { Command, Head, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import { PageNotFound, type Program, region } from '@hyper-effect/core'
-
-import { cn } from '@/lib/utils'
-import { alert, alertDescription, alertTitle } from '@/ui/alert'
-import { button } from '@/ui/button'
-import { card } from '@/ui/card'
-import { input } from '@/ui/input'
-import { nativeSelect } from '@/ui/native-select'
-import { textarea } from '@/ui/textarea'
+import * as Hyper from '@hyper-effect/core'
+import { LoadUrl, PageNotFound } from '@hyper-effect/core'
+import { Alert } from '@/crease/ui/alert'
+import { Button } from '@/crease/ui/button'
+import { Card } from '@/crease/ui/card'
+import { Input } from '@/crease/ui/input'
+import { NativeSelect } from '@/crease/ui/native-select'
+import { Textarea } from '@/crease/ui/textarea'
 
 import { User, canEdit, requireUser } from '../auth'
 import {
@@ -27,9 +23,10 @@ import {
   statusLabel,
   validateDraft,
 } from '../catalog/domain'
-import { Images, MAX_IMAGE_BYTES } from '../catalog/images'
+import { MAX_IMAGE_BYTES } from '../catalog/images'
 import { Catalog } from '../catalog/store'
-import { HEADER_ID, formatDate, header, linkButton } from '../layout'
+import { formatDate, header, linkButton } from '../layout'
+import { DeleteProduct, LoadCurrent, SaveProduct, StoreImage } from './commands'
 
 /* One product: create (`/products/new`) or edit (`/products/:id`).
    - The form is validated with a Schema on save; errors sit next to fields.
@@ -48,8 +45,7 @@ const Saving = S.TaggedStruct('Saving', {})
 const Saved = S.TaggedStruct('Saved', { at: S.Number })
 const Failed = S.TaggedStruct('Failed', { reason: S.String })
 
-export const Model = S.Struct({
-  user: User,
+const Model = S.Struct({
   /** Null while creating. */
   product: S.NullOr(Product),
   draft: Draft,
@@ -61,16 +57,18 @@ export const Model = S.Struct({
   conflict: S.NullOr(Product),
   isConfirmingDelete: S.Boolean,
 })
-export type Model = typeof Model.Type
+type Model = typeof Model.Type
+
+const Props = S.Struct({ user: User, product: S.NullOr(Product) })
 
 // MESSAGE
 
-export const Field = S.Literals(['sku', 'name', 'category', 'price', 'stock', 'status', 'description'])
-export type Field = typeof Field.Type
+const Field = S.Literals(['sku', 'name', 'category', 'price', 'stock', 'status', 'description'])
+type Field = typeof Field.Type
 
-export const Message = defineMessageUnion({
+const Message = UiSchema.TaggedEnum({
   ChangedField: { field: Field, value: S.String },
-  ChoseImage: { files: S.Array(FoldkitFile.File) },
+  ChoseImage: { files: S.Array(S.instanceOf(File)) },
   StoredImage: { image: ImageRef },
   RejectedImage: { reason: S.String },
   ClickedRemoveImage: {},
@@ -85,533 +83,339 @@ export const Message = defineMessageUnion({
   DeletedProduct: {},
   ChangedCatalog: {},
   GotCurrent: { current: S.NullOr(Product) },
-  CompletedNavigation: {},
-})
-export type Message = typeof Message.Type
-
-export const ClientMessage = S.Union([
-  Message.ClickedRemoveImage,
-  Message.ClickedSave,
-  Message.ClickedTakeTheirs,
-  Message.ClickedDelete,
-  Message.ClickedCancelDelete,
-  Message.ClickedConfirmDelete,
-])
-export type ClientMessage = typeof ClientMessage.Type
-
-// COMMAND
-
-export const StoreImage = Command.define('StoreImage', {
-  args: { file: FoldkitFile.File },
-  messages: [Message.StoredImage, Message.RejectedImage],
-  execute: ({ file }) =>
-    Images.use(images => images.put(file)).pipe(
-      Effect.map(image => Message.StoredImage({ image })),
-      Effect.catchTag('ImageRejected', ({ reason }) => Effect.succeed(Message.RejectedImage({ reason }))),
-    ),
 })
 
-export const SaveProduct = Command.define('SaveProduct', {
-  args: {
-    id: S.NullOr(S.String),
-    revision: S.Number,
-    draft: Draft,
-    image: S.NullOr(ImageRef),
-    by: S.String,
-  },
-  messages: [Message.SavedProduct, Message.FailedSave, Message.FoundConflict],
-  execute: ({ id, revision, draft, image, by }) =>
+// SUBSCRIPTION
+
+const catalogChanges = Subscription.make(
+  'catalog',
+  Stream.unwrap(
     Effect.gen(function* () {
-      const validated = validateDraft(draft)
-      if (validated._tag === 'Invalid') {
-        return Message.FailedSave({ field: '', reason: 'Check the form.' })
-      }
       const catalog = yield* Catalog
-      const changes = { input: validated.input, image }
-      return yield* (id === null
-        ? catalog.create(changes, by).pipe(Effect.map(product => Message.SavedProduct({ product, isNew: true })))
-        : catalog.update(id, revision, changes, by).pipe(Effect.map(product => Message.SavedProduct({ product, isNew: false })))
-      ).pipe(
-        Effect.catchTags({
-          SkuTaken: ({ sku }) => Effect.succeed(Message.FailedSave({ field: 'sku', reason: `${sku} is already used by another product.` })),
-          StaleRevision: ({ current }) => Effect.succeed(Message.FoundConflict({ current })),
-          ProductNotFound: () => Effect.succeed(Message.FailedSave({ field: '', reason: 'This product was deleted.' })),
-        }),
-      )
+      return catalog.changes.pipe(Stream.drop(1), Stream.map(() => Message.ChangedCatalog()))
     }),
-})
+  ),
+)
 
-export const DeleteProduct = Command.define('DeleteProduct', {
-  args: { id: S.String },
-  messages: [Message.DeletedProduct],
-  execute: ({ id }) =>
-    Catalog.use(catalog => catalog.remove(id)).pipe(
-      Effect.ignore,
-      Effect.as(Message.DeletedProduct()),
-    ),
-})
+// COMPONENT
 
-export const LoadCurrent = Command.define('LoadCurrent', {
-  args: { id: S.String },
-  messages: [Message.GotCurrent],
-  execute: ({ id }) =>
-    Catalog.use(catalog => catalog.find(id)).pipe(
-      Effect.map(current => Message.GotCurrent({ current })),
-      Effect.orElseSucceed(() => Message.GotCurrent({ current: null })),
-    ),
-})
-
-/** In a browser this runs Foldkit's `Navigation.load`; on the server it is
- *  forwarded to the page. */
-export const LoadUrl = Command.define('LoadUrl', {
-  args: { url: S.String },
-  messages: [Message.CompletedNavigation],
-  execute: ({ url }) => Navigation.load(url).pipe(Effect.as(Message.CompletedNavigation())),
-})
-
-// INIT
-
-export type Flags = Readonly<{ user: User; product: Product | null }>
-
-export const init = ({ user, product }: Flags): Update.Return<Model, Message> => ({
-  model: {
-    user,
-    product,
-    draft: product === null ? emptyDraft : draftOf(product),
+export const ProductEdit = Html.component({
+  name: 'ProductEdit',
+  props: Props,
+  model: Model,
+  message: Message,
+}).make({
+  init: $ => ({
+    product: $.props.product,
+    draft: $.props.product === null ? emptyDraft : draftOf($.props.product),
     errors: {},
-    image: product?.image ?? null,
+    image: $.props.product?.image ?? null,
     imageState: Idle.make({}),
     saveState: Idle.make({}),
     conflict: null,
     isConfirmingDelete: false,
-  },
-})
-
-// UPDATE
-
-type UpdateReturn = Update.Return<Model, Message, Catalog | Images>
-
-/** Viewers may look, not change: every write is checked here, whatever the
- *  page shows. */
-const editing = (model: Model, change: () => UpdateReturn): UpdateReturn =>
-  canEdit(model.user) ? change() : { model }
-
-const chooseImage = (model: Model, files: ReadonlyArray<File>): UpdateReturn => {
-  const file = files[0]
-  if (file === undefined) return { model }
-  if (files.length > 1) return { model: { ...model, imageState: Failed.make({ reason: 'Choose one image.' }) } }
-  if (file.size > MAX_IMAGE_BYTES) {
-    return { model: { ...model, imageState: Failed.make({ reason: 'Images can be at most 2 MB.' }) } }
-  }
-  return { model: { ...model, imageState: Uploading.make({}) }, commands: [StoreImage({ file })] }
-}
-
-export const update = (model: Model, message: Message): UpdateReturn =>
-  M.value(message).pipe(
-    M.withReturnType<UpdateReturn>(),
-    M.tagsExhaustive({
-      ChangedField: ({ field, value }) =>
-        editing(model, () => {
-          const { [field]: _, ...errors } = model.errors
-          return {
-            model: {
-              ...model,
-              draft: { ...model.draft, [field]: value },
-              errors,
-              saveState: model.saveState._tag === 'Saved' ? Idle.make({}) : model.saveState,
-            },
-          }
-        }),
-      ChoseImage: ({ files }) => editing(model, () => chooseImage(model, files)),
-      StoredImage: ({ image }) => ({ model: { ...model, image, imageState: Idle.make({}) } }),
-      RejectedImage: ({ reason }) => ({ model: { ...model, imageState: Failed.make({ reason }) } }),
-      ClickedRemoveImage: () => editing(model, () => ({ model: { ...model, image: null } })),
-      ClickedSave: () =>
-        editing(model, () => {
-          if (model.saveState._tag === 'Saving') return { model }
-          const validated = validateDraft(model.draft)
-          if (validated._tag === 'Invalid') {
-            return { model: { ...model, errors: validated.errors, saveState: Idle.make({}) } }
-          }
-          return {
-            model: { ...model, errors: {}, saveState: Saving.make({}) },
-            commands: [
-              SaveProduct({
-                id: model.product?.id ?? null,
-                revision: model.product?.revision ?? 0,
-                draft: model.draft,
-                image: model.image,
-                by: model.user.name,
-              }),
-            ],
-          }
-        }),
-      SavedProduct: ({ product, isNew }) =>
-        isNew
-          ? { model: { ...model, product, saveState: Saved.make({ at: product.updatedAt }) }, commands: [LoadUrl({ url: `/products/${product.id}` })] }
-          : {
-              model: {
-                ...model,
-                product,
-                draft: draftOf(product),
-                image: product.image,
-                conflict: null,
-                saveState: Saved.make({ at: product.updatedAt }),
-              },
-            },
-      FailedSave: ({ field, reason }) => ({
-        model: {
-          ...model,
-          errors: field === '' ? model.errors : { ...model.errors, [field]: reason },
-          saveState: Failed.make({ reason }),
-        },
-      }),
-      FoundConflict: ({ current }) => ({ model: { ...model, conflict: current, saveState: Idle.make({}) } }),
-      // Drop the local edits and continue from the saved version.
-      ClickedTakeTheirs: () =>
-        model.conflict === null
-          ? { model }
-          : {
-              model: {
-                ...model,
-                product: model.conflict,
-                draft: draftOf(model.conflict),
-                image: model.conflict.image,
-                conflict: null,
-                errors: {},
-              },
-            },
-      ClickedDelete: () => editing(model, () => ({ model: { ...model, isConfirmingDelete: true } })),
-      ClickedCancelDelete: () => ({ model: { ...model, isConfirmingDelete: false } }),
-      ClickedConfirmDelete: () =>
-        editing(model, () =>
-          model.product === null ? { model } : { model, commands: [DeleteProduct({ id: model.product.id })] },
-        ),
-      DeletedProduct: () => ({ model, commands: [LoadUrl({ url: '/products' })] }),
-      ChangedCatalog: () =>
-        model.product === null || model.saveState._tag === 'Saving'
-          ? { model }
-          : { model, commands: [LoadCurrent({ id: model.product.id })] },
-      // Someone else saved (or deleted) this product meanwhile.
-      GotCurrent: ({ current }) => {
-        if (model.product === null || model.saveState._tag === 'Saving') return { model }
-        if (current === null) {
-          return { model: { ...model, saveState: Failed.make({ reason: 'Someone deleted this product.' }) } }
-        }
-        return current.revision === model.product.revision ? { model } : { model: { ...model, conflict: current } }
-      },
-      CompletedNavigation: () => ({ model }),
-    }),
-  )
-
-// SUBSCRIPTION
-
-export const subscriptions = Subscription.make<Model, Message, Catalog>()(entry => ({
-  catalog: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Stream.unwrap(
-          Catalog.use(catalog =>
-            Effect.succeed(catalog.changes.pipe(Stream.drop(1), Stream.map(() => Message.ChangedCatalog()))),
+  }),
+  // Viewers may look, not change: every write is checked here, whatever the
+  // page shows.
+  update: {
+    ChangedField: ($, { field, value }) => {
+      if (!canEdit($.props.user)) return $.model
+      const { [field]: _, ...errors } = $.model.errors
+      return $.evolve({
+        draft: { ...$.model.draft, [field]: value },
+        errors,
+        saveState: $.model.saveState._tag === 'Saved' ? Idle.make({}) : $.model.saveState,
+      })
+    },
+    ChoseImage: ($, { files }) => {
+      if (!canEdit($.props.user)) return $.model
+      const file = files[0]
+      if (file === undefined) return $.model
+      if (files.length > 1) return $.evolve({ imageState: Failed.make({ reason: 'Choose one image.' }) })
+      if (file.size > MAX_IMAGE_BYTES) return $.evolve({ imageState: Failed.make({ reason: 'Images can be at most 2 MB.' }) })
+      return $.evolve({ imageState: Uploading.make({}) }).run(
+        StoreImage.make({ file }).pipe(
+          Command.map(result =>
+            result._tag === 'Stored'
+              ? Message.StoredImage({ image: result.image })
+              : Message.RejectedImage({ reason: result.reason }),
           ),
         ),
+      )
     },
-  ),
-}))
-
-// VIEW
-
-const textField = (
-  model: Model,
-  field: Field,
-  config: Readonly<{ label: string; placeholder?: string; inputMode?: 'decimal' | 'numeric' }>,
-  h: HtmlBuilder<Message>,
-): Html => {
-  const error = model.errors[field]
-  return input(
-    {
-      id: field,
-      label: config.label,
-      value: model.draft[field],
-      ...(config.placeholder === undefined ? {} : { placeholder: config.placeholder }),
-      ...(config.inputMode === undefined ? {} : { inputMode: config.inputMode }),
-      ...(error === undefined ? {} : { description: error, isInvalid: true }),
-      isReadOnly: !canEdit(model.user),
-      onInput: value => Message.ChangedField({ field, value }),
+    StoredImage: ($, { image }) => $.evolve({ image, imageState: Idle.make({}) }),
+    RejectedImage: ($, { reason }) => $.evolve({ imageState: Failed.make({ reason }) }),
+    ClickedRemoveImage: $ => (canEdit($.props.user) ? $.evolve({ image: null }) : $.model),
+    ClickedSave: $ => {
+      const model = $.model
+      if (!canEdit($.props.user) || model.saveState._tag === 'Saving') return model
+      const validated = validateDraft(model.draft)
+      if (validated._tag === 'Invalid') return $.evolve({ errors: validated.errors, saveState: Idle.make({}) })
+      return $.evolve({ errors: {}, saveState: Saving.make({}) }).run(
+        SaveProduct.make({
+          id: model.product?.id ?? null,
+          revision: model.product?.revision ?? 0,
+          draft: model.draft,
+          image: model.image,
+          by: $.props.user.name,
+        }).pipe(
+          Command.map(result =>
+            result._tag === 'Saved'
+              ? Message.SavedProduct({ product: result.product, isNew: result.isNew })
+              : result._tag === 'Conflict'
+                ? Message.FoundConflict({ current: result.current })
+                : Message.FailedSave({ field: result.field, reason: result.reason }),
+          ),
+        ),
+      )
     },
-    h,
-  )
-}
-
-const selectField = (
-  model: Model,
-  field: 'category' | 'status',
-  label: string,
-  options: ReadonlyArray<Readonly<{ value: string; label: string }>>,
-  h: HtmlBuilder<Message>,
-): Html => {
-  const error = model.errors[field]
-  return nativeSelect(
-    {
-      id: field,
-      label,
-      value: model.draft[field],
-      options,
-      ...(error === undefined ? {} : { description: error, isInvalid: true }),
-      isDisabled: !canEdit(model.user),
-      onChange: value => Message.ChangedField({ field, value }),
-    },
-    h,
-  )
-}
-
-const imagePanel = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const editable = canEdit(model.user)
-  return h.div(
-    [h.Id('image-panel'), h.Class('grid gap-3')],
-    [
-      h.span([h.Class('text-sm font-medium')], ['Image']),
-      model.image === null
-        ? h.div(
-            [h.Class('flex aspect-square items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground')],
-            ['No image'],
+    SavedProduct: ($, { product, isNew }) =>
+      isNew
+        ? $.evolve({ product, saveState: Saved.make({ at: product.updatedAt }) }).run(
+            LoadUrl.make({ url: `/products/${product.id}` }),
           )
-        : h.img([
-            h.Src(`/images/${model.image.id}`),
-            h.Alt(model.image.name),
-            h.Class('aspect-square w-full rounded-lg border object-cover'),
-          ]),
-      ...(editable
-        ? [
-            h.label(
-              [
-                h.Id('image-drop'),
-                h.For('image-file'),
-                h.Class(
-                  cn(
-                    'flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground hover:bg-muted/50',
-                    model.imageState._tag === 'Uploading' && 'opacity-60',
-                  ),
-                ),
-                h.AllowDrop(),
-                h.OnDropFiles(files => Message.ChoseImage({ files })),
-              ],
-              [
-                model.imageState._tag === 'Uploading' ? 'Uploading…' : 'Drop an image here, or click to choose one',
-                h.span([h.Class('text-xs')], ['PNG, JPEG, GIF or WebP, up to 2 MB']),
-              ],
-            ),
-            h.input([
-              h.Id('image-file'),
-              h.Type('file'),
-              h.Accept('image/png,image/jpeg,image/gif,image/webp'),
-              h.Class('sr-only'),
-              h.OnFileChange(files => Message.ChoseImage({ files })),
-            ]),
-            ...(model.image === null
-              ? []
-              : [button({ children: ['Remove image'], variant: 'outline', size: 'sm', onClick: Message.ClickedRemoveImage() }, h)]),
-          ]
-        : []),
-      ...(model.imageState._tag === 'Failed'
-        ? [h.p([h.Role('alert'), h.Class('text-sm text-destructive')], [model.imageState.reason])]
-        : []),
-    ],
-  )
-}
+        : $.evolve({
+            product,
+            draft: draftOf(product),
+            image: product.image,
+            conflict: null,
+            saveState: Saved.make({ at: product.updatedAt }),
+          }),
+    FailedSave: ($, { field, reason }) =>
+      $.evolve({
+        errors: field === '' ? $.model.errors : { ...$.model.errors, [field]: reason },
+        saveState: Failed.make({ reason }),
+      }),
+    FoundConflict: ($, { current }) => $.evolve({ conflict: current, saveState: Idle.make({}) }),
+    // Drop the local edits and continue from the saved version.
+    ClickedTakeTheirs: $ => {
+      const conflict = $.model.conflict
+      return conflict === null
+        ? $.model
+        : $.evolve({ product: conflict, draft: draftOf(conflict), image: conflict.image, conflict: null, errors: {} })
+    },
+    ClickedDelete: $ => (canEdit($.props.user) ? $.evolve({ isConfirmingDelete: true }) : $.model),
+    ClickedCancelDelete: $ => $.evolve({ isConfirmingDelete: false }),
+    ClickedConfirmDelete: $ => {
+      const product = $.model.product
+      if (!canEdit($.props.user) || product === null) return $.model
+      return $.run(DeleteProduct.make({ id: product.id }).pipe(Command.map(() => Message.DeletedProduct())))
+    },
+    DeletedProduct: $ => $.run(LoadUrl.make({ url: '/products' })),
+    ChangedCatalog: $ => {
+      const product = $.model.product
+      if (product === null || $.model.saveState._tag === 'Saving') return $.model
+      return $.run(LoadCurrent.make({ id: product.id }).pipe(Command.map(current => Message.GotCurrent({ current }))))
+    },
+    // Someone else saved (or deleted) this product meanwhile.
+    GotCurrent: ($, { current }) => {
+      const product = $.model.product
+      if (product === null || $.model.saveState._tag === 'Saving') return $.model
+      if (current === null) return $.evolve({ saveState: Failed.make({ reason: 'Someone deleted this product.' }) })
+      return current.revision === product.revision ? $.model : $.evolve({ conflict: current })
+    },
+  },
+  subscriptions: () => [catalogChanges],
+  head: $ => [Head.title(`${$.model.product === null ? 'New product' : $.model.product.name} · Catalog`)],
+  view: (h, model) => {
+    const user = h.props.user
+    const editable = canEdit(user)
 
-const conflictNotice = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [h.Id('conflict')],
-    model.conflict === null
-      ? []
-      : [
-          alert(
-            {
+    const textField = (
+      field: Field,
+      config: Readonly<{ label: string; placeholder?: string; inputMode?: 'decimal' | 'numeric' }>,
+    ) => {
+      const error = model.errors[field]
+      return Input(h, {
+        id: field,
+        label: config.label,
+        readOnly: !editable,
+        ...(error === undefined ? {} : { description: error, invalid: true }),
+        element: h.input.attrs({ placeholder: config.placeholder, inputmode: config.inputMode }),
+        props: { value: model.draft[field] },
+        onUpdate: ({ value }) => Message.ChangedField({ field, value }),
+      }).key(field)
+    }
+
+    const selectField = (
+      field: 'category' | 'status',
+      label: string,
+      options: ReadonlyArray<Readonly<{ value: string; label: string }>>,
+    ) => {
+      const error = model.errors[field]
+      return NativeSelect(h, {
+        id: field,
+        label,
+        value: model.draft[field],
+        options,
+        ...(error === undefined ? {} : { description: error, invalid: true }),
+        ...(editable ? { onChange: value => Message.ChangedField({ field, value }) } : {}),
+        element: h.select.attrs({ disabled: editable ? undefined : '' }),
+      }).key(field)
+    }
+
+    const imagePanel = h.div
+      .attr('id', 'image-panel')
+      .class('grid gap-3')
+      .children(
+        h.span.class('text-sm font-medium').children('Image'),
+        model.image === null
+          ? h.div
+              .class('flex aspect-square items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground')
+              .children('No image')
+          : h.img
+              .key(`image-${model.image.id}`)
+              .attrs({ src: `/images/${model.image.id}`, alt: model.image.name })
+              .class('aspect-square w-full rounded-lg border object-cover'),
+        editable
+          ? h.label
+              .attrs({ id: 'image-drop', for: 'image-file' })
+              .class(
+                'flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground hover:bg-muted/50',
+                model.imageState._tag === 'Uploading' && 'opacity-60',
+              )
+              .dropTarget({ accepts: ['Files'], dropEffect: 'copy' })
+              .on('drop', ({ files }) => Message.ChoseImage({ files }))
+              .children(
+                model.imageState._tag === 'Uploading' ? 'Uploading…' : 'Drop an image here, or click to choose one',
+                h.span.class('text-xs').children('PNG, JPEG, GIF or WebP, up to 2 MB'),
+              )
+          : undefined,
+        editable
+          ? h.input
+              .attrs({ id: 'image-file', type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' })
+              .class('sr-only')
+              .on('change', ({ files }) => Message.ChoseImage({ files }))
+          : undefined,
+        editable && model.image !== null
+          ? Button(h, { variant: 'outline', size: 'sm', onPress: Message.ClickedRemoveImage() }).children('Remove image')
+          : undefined,
+        model.imageState._tag === 'Failed'
+          ? h.p.attr('role', 'alert').class('text-sm text-destructive').children(model.imageState.reason)
+          : undefined,
+      )
+
+    const conflict = model.conflict
+    const conflictNotice = h.div
+      .attr('id', 'conflict')
+      .children(
+        conflict === null
+          ? undefined
+          : Alert(h, {
               announcement: 'alert',
               severity: 'warning',
-              children: [
-                alertTitle({ children: [`${model.conflict.updatedBy} saved this product at ${formatDate(model.conflict.updatedAt)}`] }, h),
-                alertDescription(
-                  {
-                    children: [
-                      'Saving now would overwrite their changes, so it is refused. Take their version to continue from it.',
-                      h.div(
-                        [h.Class('mt-2')],
-                        [button({ children: ['Take their version'], size: 'sm', onClick: Message.ClickedTakeTheirs() }, h)],
-                      ),
-                    ],
-                  },
-                  h,
-                ),
+              title: `${conflict.updatedBy} saved this product at ${formatDate(conflict.updatedAt)}`,
+              description: [
+                'Saving now would overwrite their changes, so it is refused. Take their version to continue from it.',
+                h.div
+                  .class('mt-2')
+                  .children(Button(h, { size: 'sm', onPress: Message.ClickedTakeTheirs() }).children('Take their version')),
               ],
-            },
-            h,
+            }),
+      )
+
+    const saveState = model.saveState
+    const status = saveState._tag === 'Saved' ? `Saved ${formatDate(saveState.at)}` : saveState._tag === 'Failed' ? saveState.reason : ''
+    const isSaving = saveState._tag === 'Saving'
+    const actions = h.div
+      .attr('id', 'actions')
+      .class('flex flex-wrap items-center justify-between gap-3')
+      .children(
+        h.div
+          .class('flex items-center gap-2')
+          .children(
+            editable
+              ? Button(h, { type: 'submit', isLoading: isSaving })
+                  .key('save')
+                  .children(isSaving ? 'Saving…' : model.product === null ? 'Create product' : 'Save changes')
+              : undefined,
+            linkButton(h, { href: '/products', label: 'Back to list', variant: editable ? 'ghost' : 'outline' }),
           ),
-        ],
-  )
-
-const actions = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const editable = canEdit(model.user)
-  const status =
-    model.saveState._tag === 'Saved'
-      ? `Saved ${formatDate(model.saveState.at)}`
-      : model.saveState._tag === 'Failed'
-        ? model.saveState.reason
-        : ''
-  return h.div(
-    [h.Id('actions'), h.Class('flex flex-wrap items-center justify-between gap-3')],
-    [
-      h.div(
-        [h.Class('flex items-center gap-2')],
-        editable
-          ? [
-              button(
-                {
-                  children: [model.product === null ? 'Create product' : 'Save changes'],
-                  type: 'submit',
-                  isLoading: model.saveState._tag === 'Saving',
-                  loadingContent: ['Saving…'],
-                },
-                h,
-              ),
-              linkButton({ href: '/products', label: 'Back to list', variant: 'ghost' }, h),
-            ]
-          : [linkButton({ href: '/products', label: 'Back to list', variant: 'outline' }, h)],
-      ),
-      h.span(
-        [h.AriaLive('polite'), h.Class(cn('text-sm', model.saveState._tag === 'Failed' ? 'text-destructive' : 'text-muted-foreground'))],
-        [status],
-      ),
-      ...(editable && model.product !== null
-        ? [
-            model.isConfirmingDelete
-              ? h.div(
-                  [h.Class('flex items-center gap-2 text-sm')],
-                  [
-                    'Delete this product?',
-                    button({ children: ['Delete'], variant: 'destructive', size: 'sm', onClick: Message.ClickedConfirmDelete() }, h),
-                    button({ children: ['Keep'], variant: 'ghost', size: 'sm', onClick: Message.ClickedCancelDelete() }, h),
-                  ],
+        h.span
+          .attr('aria-live', 'polite')
+          .class('text-sm', saveState._tag === 'Failed' ? 'text-destructive' : 'text-muted-foreground')
+          .children(status),
+        editable && model.product !== null
+          ? model.isConfirmingDelete
+            ? h.div
+                .key('confirm-delete')
+                .class('flex items-center gap-2 text-sm')
+                .children(
+                  'Delete this product?',
+                  Button(h, { variant: 'destructive', size: 'sm', onPress: Message.ClickedConfirmDelete() }).children('Delete'),
+                  Button(h, { variant: 'ghost', size: 'sm', onPress: Message.ClickedCancelDelete() }).children('Keep'),
                 )
-              : button({ children: ['Delete…'], variant: 'ghost', size: 'sm', onClick: Message.ClickedDelete() }, h),
-          ]
-        : []),
-    ],
-  )
-}
+            : Button(h, { variant: 'ghost', size: 'sm', onPress: Message.ClickedDelete() }).key('delete').children('Delete…')
+          : undefined,
+      )
 
-const form = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.form(
-    [h.Id('product-form'), h.Class('grid gap-4'), h.OnSubmit(Message.ClickedSave())],
-    [
-      h.div(
-        [h.Class('grid gap-4 sm:grid-cols-2')],
-        [
-          textField(model, 'name', { label: 'Name', placeholder: 'Steel hammer' }, h),
-          textField(model, 'sku', { label: 'SKU', placeholder: 'TLS-0042' }, h),
-          selectField(model, 'category', 'Category', [
-            { value: '', label: 'Choose…' },
-            ...Categories.map(value => ({ value, label: value })),
-          ], h),
-          selectField(model, 'status', 'Status', Statuses.map(value => ({ value, label: statusLabel[value] })), h),
-          textField(model, 'price', { label: 'Price (EUR)', placeholder: '12.50', inputMode: 'decimal' }, h),
-          textField(model, 'stock', { label: 'Stock', inputMode: 'numeric' }, h),
-        ],
-      ),
-      textarea(
-        {
+    const descriptionError = model.errors['description']
+    const form = h.form
+      .attr('id', 'product-form')
+      .class('grid gap-4')
+      .on('submit', Message.ClickedSave(), { preventDefault: true })
+      .children(
+        h.div
+          .class('grid gap-4 sm:grid-cols-2')
+          .children(
+            textField('name', { label: 'Name', placeholder: 'Steel hammer' }),
+            textField('sku', { label: 'SKU', placeholder: 'TLS-0042' }),
+            selectField('category', 'Category', [
+              { value: '', label: 'Choose…' },
+              ...Categories.map(value => ({ value, label: value })),
+            ]),
+            selectField('status', 'Status', Statuses.map(value => ({ value, label: statusLabel[value] }))),
+            textField('price', { label: 'Price (EUR)', placeholder: '12.50', inputMode: 'decimal' }),
+            textField('stock', { label: 'Stock', inputMode: 'numeric' }),
+          ),
+        Textarea(h, {
           id: 'description',
           label: 'Description',
           value: model.draft.description,
-          rows: 4,
-          isReadOnly: !canEdit(model.user),
-          ...(model.errors['description'] === undefined ? {} : { description: model.errors['description'], isInvalid: true }),
+          readOnly: !editable,
+          element: h.textarea.attr('rows', '4'),
+          ...(descriptionError === undefined ? {} : { description: descriptionError, invalid: true }),
           onInput: value => Message.ChangedField({ field: 'description', value }),
-        },
-        h,
-      ),
-      region(h, {
-        id: 'actions',
-        deps: [model.user, model.product, model.saveState, model.isConfirmingDelete],
-        render: () => actions(model, h),
-      }),
-    ],
-  )
+        }),
+        actions,
+      )
 
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
-  title: `${model.product === null ? 'New product' : model.product.name} · Catalog`,
-  body: h.div(
-    [h.Class('flex min-h-screen flex-col bg-muted/30')],
-    [
-      region(h, { id: HEADER_ID, deps: [model.user], render: () => header(model.user, h) }),
-      h.main(
-        [h.Class('mx-auto grid w-full max-w-5xl gap-4 p-4 sm:p-6')],
-        [
-          h.div(
-            [h.Class('flex flex-wrap items-baseline justify-between gap-2')],
-            [
-              h.h1([h.Class('text-2xl font-semibold tracking-tight')], [model.product === null ? 'New product' : model.product.name]),
-              ...(model.product === null
-                ? []
-                : [
-                    h.span(
-                      [h.Class('text-sm text-muted-foreground')],
-                      [`${model.product.id} · revision ${model.product.revision} · ${formatDate(model.product.updatedAt)} by ${model.product.updatedBy}`],
+    const product = model.product
+    return h.div.class('flex min-h-screen flex-col bg-muted/30').children(
+      header(h, user),
+      h.main
+        .class('mx-auto grid w-full max-w-5xl gap-4 p-4 sm:p-6')
+        .children(
+          h.div
+            .class('flex flex-wrap items-baseline justify-between gap-2')
+            .children(
+              h.h1.class('text-2xl font-semibold tracking-tight').children(product === null ? 'New product' : product.name),
+              product === null
+                ? undefined
+                : h.span
+                    .class('text-sm text-muted-foreground')
+                    .children(
+                      `${product.id} · revision ${product.revision} · ${formatDate(product.updatedAt)} by ${product.updatedBy}`,
                     ),
-                  ]),
-            ],
-          ),
-          region(h, { id: 'conflict', deps: [model.conflict], render: () => conflictNotice(model, h) }),
-          h.div(
-            [h.Class('grid gap-4 md:grid-cols-[1fr_260px]')],
-            [
-              card(
-                {
-                  id: 'product-card',
-                  class: 'px-(--card-spacing)',
-                  children: [
-                    region(h, {
-                      id: 'product-form',
-                      // Covers the nested actions region's deps: a kept region
-                      // keeps its nested regions as they are.
-                      deps: [model.user, model.product, model.draft, model.errors, model.saveState, model.isConfirmingDelete],
-                      render: () => form(model, h),
-                    }),
-                  ],
-                },
-                h,
-              ),
-              card(
-                {
-                  class: 'px-(--card-spacing)',
-                  children: [
-                    region(h, {
-                      id: 'image-panel',
-                      deps: [model.user, model.image, model.imageState],
-                      render: () => imagePanel(model, h),
-                    }),
-                  ],
-                },
-                h,
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  ),
+            ),
+          conflictNotice,
+          h.div
+            .class('grid gap-4 md:grid-cols-[1fr_260px]')
+            .children(
+              Card(h, { id: 'product-card', className: 'px-(--card-spacing)', children: [form] }),
+              Card(h, { className: 'px-(--card-spacing)', children: [imagePanel] }),
+            ),
+        ),
+    )
+  },
 })
 
-// PROGRAM
+// PAGE
 
-export const program: Program<Model, Message, ClientMessage, Flags, Catalog | Images> = {
+export const page = Hyper.page({
   name: 'product',
-  Model,
-  ClientMessage,
-  flags: request =>
+  component: ProductEdit,
+  props: request =>
     Effect.gen(function* () {
       const user = yield* requireUser(request)
       const id = request.params['id'] ?? ''
@@ -620,16 +424,8 @@ export const program: Program<Model, Message, ClientMessage, Flags, Catalog | Im
         if (!canEdit(user)) return yield* new PageNotFound()
         return { user, product: null }
       }
-      const product = yield* Catalog.use(catalog => catalog.find(id)).pipe(
-        Effect.mapError(() => new PageNotFound()),
-      )
+      const catalog = yield* Catalog
+      const product = yield* catalog.find(id).pipe(Effect.mapError(() => new PageNotFound()))
       return { user, product }
     }),
-  init,
-  update,
-  view,
-  subscriptions,
-  clientCommands: {
-    LoadUrl: ({ url }) => (typeof url === 'string' ? { load: url } : undefined),
-  },
-}
+})

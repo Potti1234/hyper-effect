@@ -1,8 +1,9 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Stream } from 'effect'
-import { Story } from 'foldkit/test'
+import { Component } from 'effect/ui'
+import { Story } from 'effect/ui/testing'
 
-import { PageHost } from '@hyper-effect/core'
+import { PageHost, PushUrl, ReplaceUrl } from '@hyper-effect/core'
 import { openPage, openStream, readUntil, serve } from '@hyper-effect/core/testing'
 import {
   type Activity,
@@ -23,12 +24,16 @@ import { USER_COOKIE_NAME, cookieValue } from '@/app/auth'
 import { SEED_MEMBERS } from '@/app/seed'
 import * as Store from '@/app/store'
 import { CUSTOMIZATIONS } from '@/app/extensions'
+import * as Commands from '@/app/workshop/commands'
 import * as Workshop from '@/app/workshop/page'
 
 /* The workshop page: prompts start runs (conversations in Chat, with what
    the agent does as it works), administrators approve or reject them after
    reading the diff, undo only for installed runs and turn extensions off
-   and on, members only look; each section renders at a path of its own. */
+   and on, members only look; each section renders at a path of its own.
+   Effect UI's Story drives update with messages and resolves Commands by
+   hand; the page over HTTP runs with the page's Commands and test doubles
+   of jellyware's services. */
 
 const ada = SEED_MEMBERS[0]!
 const grace = SEED_MEMBERS[1]!
@@ -51,7 +56,11 @@ const run = (id: string, state: Run['state']): Run => ({
 })
 
 /** A follow-up of `thread`. */
-const followUp = (id: string, state: Run['state'], thread: string): Run => ({ ...run(id, state), thread, startedAt: run(id, state).startedAt + 60_000 })
+const followUp = (id: string, state: Run['state'], thread: string): Run => ({
+  ...run(id, state),
+  thread,
+  startedAt: run(id, state).startedAt + 60_000,
+})
 
 const standup: ExtensionStatus = {
   id: 'standup',
@@ -81,16 +90,52 @@ const related: ExtensionStatus = {
   running: 1,
   error: null,
   settings: [
-    { key: 'max', spec: { type: 'number', label: 'Issues shown', default: 5, min: 1, max: 20, scope: 'member' }, value: 5, isSet: true },
-    { key: 'urgentAction', spec: { type: 'boolean', label: 'Offer Mark urgent', default: true }, value: true, isSet: true },
-    { key: 'token', spec: { type: 'secret', label: 'Token' }, value: '', isSet: true },
+    {
+      key: 'max',
+      spec: {
+        type: 'number',
+        label: 'Issues shown',
+        default: 5,
+        min: 1,
+        max: 20,
+        scope: 'member',
+      },
+      value: 5,
+      isSet: true,
+    },
+    {
+      key: 'urgentAction',
+      spec: { type: 'boolean', label: 'Offer Mark urgent', default: true },
+      value: true,
+      isSet: true,
+    },
+    {
+      key: 'token',
+      spec: { type: 'secret', label: 'Token' },
+      value: '',
+      isSet: true,
+    },
   ],
 }
 
 const relatedMine: MemberSettings = {
   extension: 'related',
   name: 'Related issues',
-  fields: [{ key: 'max', spec: { type: 'number', label: 'Issues shown', default: 5, min: 1, max: 20, scope: 'member' }, value: 3, isSet: true }],
+  fields: [
+    {
+      key: 'max',
+      spec: {
+        type: 'number',
+        label: 'Issues shown',
+        default: 5,
+        min: 1,
+        max: 20,
+        scope: 'member',
+      },
+      value: 3,
+      isSet: true,
+    },
+  ],
   own: ['max'],
 }
 
@@ -105,25 +150,28 @@ const change = (id: string, state: SettingsChange['state']): SettingsChange => (
   error: null,
 })
 
-const model = (
+const props = (
   runs: ReadonlyArray<Run> = [],
   settingsChanges: ReadonlyArray<SettingsChange> = [],
   me = ada,
   section: Workshop.Section = 'chat',
   thread: string | null = null,
-): Workshop.Model =>
-  Workshop.init({
-    shell: { me, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] },
-    section,
-    thread,
-    runs,
-    extensions: [standup, related],
-    settingsChanges,
-    members: SEED_MEMBERS,
-    inventory: { nav: [], slots: [], badges: [], data: [], commands: [] },
-    pages: [],
-    mySettings: [relatedMine],
-  }).model
+): Workshop.Props => ({
+  shell: { me, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] },
+  section,
+  thread,
+  runs,
+  extensions: [standup, related],
+  settingsChanges,
+  members: SEED_MEMBERS,
+  inventory: { nav: [], slots: [], badges: [], data: [], commands: [] },
+  pages: [],
+  mySettings: [relatedMine],
+  visit: 1,
+})
+
+/** A Story of the page with these props: Commands are resolved by hand. */
+const story = (...args: Parameters<typeof props>) => Story.make(Workshop.WorkshopPage, props(...args))
 
 const fileDiff: FileDiff = {
   extension: 'standup',
@@ -139,279 +187,386 @@ const fileDiff: FileDiff = {
   truncated: false,
 }
 
-const { Command } = Story
+const { Message } = Workshop
 
 /** What the agent did in run three. */
 const activity: ReadonlyArray<Activity> = [
-  { _tag: 'Step', id: 'agent-1', at: 1, until: 9000, text: 'The agent works on the change', state: 'done', detail: null },
-  { _tag: 'Tool', id: 'tool-1-a', at: 2, until: 30, name: 'read', target: 'standup/page.ts', state: 'done', detail: null },
+  {
+    _tag: 'Step',
+    id: 'agent-1',
+    at: 1,
+    until: 9000,
+    text: 'The agent works on the change',
+    state: 'done',
+    detail: null,
+  },
+  {
+    _tag: 'Tool',
+    id: 'tool-1-a',
+    at: 2,
+    until: 30,
+    name: 'read',
+    target: 'standup/page.ts',
+    state: 'done',
+    detail: null,
+  },
   { _tag: 'Said', at: 40, text: 'I renamed the entry.\nChanged: standup' },
-  { _tag: 'Step', id: 'check-1-1', at: 50, until: 4000, text: 'Typecheck', state: 'done', detail: null },
+  {
+    _tag: 'Step',
+    id: 'check-1-1',
+    at: 50,
+    until: 4000,
+    text: 'Typecheck',
+    state: 'done',
+    detail: null,
+  },
 ]
 
+const done: Commands.Outcome = { _tag: 'Done' }
+
 describe('workshop: update (Story)', () => {
-  it('starts a run with the prompt and clears the field', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model()),
-      Story.message(Workshop.Message.SubmittedPrompt()),
-      Story.model(next => assert.strictEqual(next.notice, 'Describe the change first.')),
-      Story.message(Workshop.Message.ChangedPrompt({ text: '  Add a stand-up page  ' })),
-      Story.message(Workshop.Message.SubmittedPrompt()),
-      Command.expectExact(Workshop.StartRun({ prompt: 'Add a stand-up page', author: ada.name, thread: null })),
-      Story.model(next => {
-        assert.strictEqual(next.prompt, '')
-        assert.isNull(next.notice)
-      }),
+  it.effect('starts a run with the prompt and clears the field', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(Message.SubmittedPrompt())
+      assert.strictEqual(s.model.notice, 'Describe the change first.')
+      s.send(Message.ChangedPrompt({ text: '  Add a stand-up page  ' }))
+        .send(Message.SubmittedPrompt())
+        .expectExact(
+          Commands.StartRun.make({
+            prompt: 'Add a stand-up page',
+            author: ada.name,
+            thread: null,
+          }),
+        )
+      assert.strictEqual(s.model.prompt, '')
+      assert.isNull(s.model.notice)
       // The new conversation opens, and the address bar follows.
-      Command.resolve(Workshop.StartRun, Workshop.Message.SucceededStart({ runId: 'new', thread: null })),
-      Story.model(next => assert.strictEqual(next.thread, 'new')),
-      Command.expectExact(Workshop.ReplaceUrl({ url: '/extensions/chat/new' })),
-      Command.resolve(Workshop.ReplaceUrl, Workshop.Message.CompletedBrowserAction()),
-    )
-  })
+      s.resolve(Commands.StartRun, { _tag: 'Started', runId: 'new' })
+      assert.strictEqual(s.model.thread, 'new')
+      s.expectExact(ReplaceUrl.make({ url: '/extensions/chat/new' })).resolve(ReplaceUrl, Component.noop)
+    }).pipe(Effect.scoped),
+  )
 
-  it('follows up the open conversation, once the agent is done with it', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([followUp('two', 'working', 'one'), run('one', 'installed')], [], ada, 'chat', 'one')),
-      Story.message(Workshop.Message.ChangedPrompt({ text: 'Make it blue' })),
-      Story.message(Workshop.Message.SubmittedPrompt()),
-      Command.expectNone(),
-      Story.model(next => assert.include(next.notice ?? '', 'still working')),
-      Story.message(Workshop.Message.GotRuns({ runs: [followUp('two', 'review', 'one'), run('one', 'installed')] })),
-      Story.message(Workshop.Message.SubmittedPrompt()),
-      Command.expectExact(Workshop.StartRun({ prompt: 'Make it blue', author: ada.name, thread: 'one' })),
-      // A follow-up stays in its conversation.
-      Command.resolve(Workshop.StartRun, Workshop.Message.SucceededStart({ runId: 'three', thread: 'one' })),
-      Story.model(next => assert.strictEqual(next.thread, 'one')),
-      Command.expectNone(),
-    )
-  })
+  it.effect('follows up the open conversation, once the agent is done with it', () =>
+    Effect.gen(function* () {
+      const s = yield* story([followUp('two', 'working', 'one'), run('one', 'installed')], [], ada, 'chat', 'one')
+      s.send(Message.ChangedPrompt({ text: 'Make it blue' }))
+        .send(Message.SubmittedPrompt())
+        .expectNone()
+      assert.include(s.model.notice ?? '', 'still working')
+      s.send(
+        Message.GotRuns({
+          runs: [followUp('two', 'review', 'one'), run('one', 'installed')],
+        }),
+      )
+        .send(Message.SubmittedPrompt())
+        .expectExact(
+          Commands.StartRun.make({
+            prompt: 'Make it blue',
+            author: ada.name,
+            thread: 'one',
+          }),
+        )
+        // A follow-up stays in its conversation.
+        .resolve(Commands.StartRun, { _tag: 'Started', runId: 'three' })
+        .expectNone()
+      assert.strictEqual(s.model.thread, 'one')
+    }).pipe(Effect.scoped),
+  )
 
-  it('opens sections and conversations from the URL, and keeps only the open conversation’s activity', () => {
-    const said: ReadonlyArray<Activity> = [{ _tag: 'Said', at: 1, text: 'Done.' }]
-    Story.story(
-      Workshop.update,
-      Story.given(model([followUp('two', 'review', 'one'), run('one', 'installed'), run('other', 'failed')], [], ada, 'extensions')),
+  it.effect('shows why a run did not start', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(Message.ChangedPrompt({ text: 'Add a page' }))
+        .send(Message.SubmittedPrompt())
+        .resolve(Commands.StartRun, {
+          _tag: 'Refused',
+          message: 'Too many runs.',
+        })
+        .expectNone()
+      assert.strictEqual(s.model.notice, 'Too many runs.')
+      assert.isNull(s.model.thread)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('opens sections and conversations from the URL, and keeps only the open conversation’s activity', () =>
+    Effect.gen(function* () {
+      const said: ReadonlyArray<Activity> = [{ _tag: 'Said', at: 1, text: 'Done.' }]
+      const s = yield* story([followUp('two', 'review', 'one'), run('one', 'installed'), run('other', 'failed')], [], ada, 'extensions')
       // A follow-up's id opens its conversation.
-      Story.message(Workshop.Message.ChangedUrl({ section: 'chat', thread: 'two' })),
-      Story.model(next => {
-        assert.strictEqual(next.section, 'chat')
-        assert.strictEqual(next.thread, 'one')
-      }),
-      Story.message(Workshop.Message.GotActivity({ runId: 'two', activity: said })),
-      Story.message(Workshop.Message.GotActivity({ runId: 'other', activity: said })),
-      Story.model(next => assert.deepStrictEqual(Object.keys(next.activity), ['two'])),
-      Story.message(Workshop.Message.ChangedUrl({ section: 'chat', thread: 'nobody' })),
-      Story.model(next => {
-        assert.isNull(next.thread)
-        assert.deepStrictEqual(next.activity, {})
-      }),
-    )
-    assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions')), { section: 'extensions', thread: null })
-    assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions/changes')), { section: 'changes', thread: null })
-    assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions/chat/abc')), { section: 'chat', thread: 'abc' })
-    assert.isNull(Workshop.locate(new URL('http://x/extensions/nothing')))
-    assert.isNull(Workshop.locate(new URL('http://x/extensions/people/abc')))
-  })
+      s.send(Message.ChangedUrl({ section: 'chat', thread: 'two' }))
+      assert.strictEqual(s.model.section, 'chat')
+      assert.strictEqual(s.model.thread, 'one')
+      s.send(Message.GotActivity({ runId: 'two', activity: said })).send(Message.GotActivity({ runId: 'other', activity: said }))
+      assert.deepStrictEqual(Object.keys(s.model.activity), ['two'])
+      s.send(Message.ChangedUrl({ section: 'chat', thread: 'nobody' }))
+      assert.isNull(s.model.thread)
+      assert.deepStrictEqual(s.model.activity, {})
+      assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions')), { section: 'extensions', thread: null })
+      assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions/changes')), { section: 'changes', thread: null })
+      assert.deepStrictEqual(Workshop.locate(new URL('http://x/extensions/chat/abc')), { section: 'chat', thread: 'abc' })
+      assert.isNull(Workshop.locate(new URL('http://x/extensions/nothing')))
+      assert.isNull(Workshop.locate(new URL('http://x/extensions/people/abc')))
+    }).pipe(Effect.scoped),
+  )
 
-  it('undoes only installed runs, whatever a browser posts', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([run('one', 'installed'), run('two', 'failed')])),
-      Story.message(Workshop.Message.ClickedUndo({ runId: 'two' })),
-      Story.message(Workshop.Message.ClickedUndo({ runId: 'unknown' })),
-      Story.message(Workshop.Message.ClickedUndo({ runId: 'one' })),
-      Command.expectExact(Workshop.UndoRun({ runId: 'one' })),
-      Command.resolve(Workshop.UndoRun, Workshop.Message.FailedUndo({ message: 'standup changed since this run.' })),
-      Story.model(next => assert.strictEqual(next.notice, 'standup changed since this run.')),
-    )
-  })
+  it.effect('moves to the section of new props, also back to one it had before', () =>
+    Effect.gen(function* () {
+      const s = yield* story([], [], ada, 'customize')
+      s.send(Message.ClickedTryExample({ id: 'issues.badges' }))
+        .expectExact(PushUrl.make({ url: '/extensions/chat' }))
+        .resolve(PushUrl, Component.noop)
+      assert.strictEqual(s.model.section, 'chat')
+      // Back: the same URL as the first props, loaded again, starts the
+      // url Subscription anew, which sends the props' place.
+      s.props(current => ({
+        ...current,
+        visit: current.visit + 1,
+      })).subscription('url:2', Message.ChangedUrl({ section: 'customize', thread: null }))
+      assert.strictEqual(s.model.section, 'customize')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('undoes only installed runs, whatever a browser posts', () =>
+    Effect.gen(function* () {
+      const s = yield* story([run('one', 'installed'), run('two', 'failed')])
+      s.send(Message.ClickedUndo({ runId: 'two' }))
+        .send(Message.ClickedUndo({ runId: 'unknown' }))
+        .expectNone()
+        .send(Message.ClickedUndo({ runId: 'one' }))
+        .expectExact(Commands.UndoRun.make({ runId: 'one' }))
+        .resolve(Commands.UndoRun, {
+          _tag: 'Failed',
+          message: 'standup changed since this run.',
+        })
+      assert.strictEqual(s.model.notice, 'standup changed since this run.')
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: roles and review (Story)', () => {
-  it('lets an administrator approve or reject only runs waiting for review', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([run('waiting', 'review'), run('live', 'installed')])),
-      Story.message(Workshop.Message.ClickedApprove({ runId: 'live' })),
-      Story.message(Workshop.Message.ClickedReject({ runId: 'unknown' })),
-      Story.message(Workshop.Message.ClickedApprove({ runId: 'waiting' })),
-      Command.expectExact(Workshop.Approve({ runId: 'waiting', reviewer: ada.name })),
-      Command.resolve(Workshop.Approve, Workshop.Message.FailedReview({ message: 'standup changed since this run started.' })),
-      Story.model(next => assert.strictEqual(next.notice, 'standup changed since this run started.')),
-      Story.message(Workshop.Message.ClickedReject({ runId: 'waiting' })),
-      Command.expectExact(Workshop.Reject({ runId: 'waiting', reviewer: ada.name })),
-      Command.resolve(Workshop.Reject, Workshop.Message.SucceededReview()),
-    )
-  })
+  it.effect('lets an administrator approve or reject only runs waiting for review', () =>
+    Effect.gen(function* () {
+      const s = yield* story([run('waiting', 'review'), run('live', 'installed')])
+      s.send(Message.ClickedApprove({ runId: 'live' }))
+        .send(Message.ClickedReject({ runId: 'unknown' }))
+        .expectNone()
+        .send(Message.ClickedApprove({ runId: 'waiting' }))
+        .expectExact(Commands.Approve.make({ runId: 'waiting', reviewer: ada.name }))
+        .resolve(Commands.Approve, {
+          _tag: 'Failed',
+          message: 'standup changed since this run started.',
+        })
+      assert.strictEqual(s.model.notice, 'standup changed since this run started.')
+      s.send(Message.ClickedReject({ runId: 'waiting' }))
+        .expectExact(Commands.Reject.make({ runId: 'waiting', reviewer: ada.name }))
+        .resolve(Commands.Reject, done)
+    }).pipe(Effect.scoped),
+  )
 
-  it('refuses every change a member’s browser posts', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([run('waiting', 'review'), run('live', 'installed')], [change('two', 'applied')], grace)),
-      Story.message(Workshop.Message.ChangedPrompt({ text: 'Add a page' })),
-      Story.message(Workshop.Message.SubmittedPrompt()),
-      Story.message(Workshop.Message.ClickedApprove({ runId: 'waiting' })),
-      Story.message(Workshop.Message.ClickedReject({ runId: 'waiting' })),
-      Story.message(Workshop.Message.ClickedUndo({ runId: 'live' })),
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'related' })),
-      Story.message(Workshop.Message.ClickedUndoSettings({ changeId: 'two' })),
-      Story.message(Workshop.Message.ClickedSetRole({ memberId: 'grace', role: 'admin' })),
-      Command.expectNone(),
-      Story.model(next => assert.isNull(next.editing)),
+  it.effect('refuses every change a member’s browser posts', () =>
+    Effect.gen(function* () {
+      const s = yield* story([run('waiting', 'review'), run('live', 'installed')], [change('two', 'applied')], grace)
+      s.send(Message.ChangedPrompt({ text: 'Add a page' }))
+        .send(Message.SubmittedPrompt())
+        .send(Message.ClickedApprove({ runId: 'waiting' }))
+        .send(Message.ClickedReject({ runId: 'waiting' }))
+        .send(Message.ClickedUndo({ runId: 'live' }))
+        .send(Message.ClickedEditSettings({ extension: 'related' }))
+        .send(Message.ClickedUndoSettings({ changeId: 'two' }))
+        .send(Message.ClickedSetRole({ memberId: 'grace', role: 'admin' }))
+        .send(Message.ClickedToggleExtension({ extension: 'standup' }))
+        .send(Message.ClickedTryExample({ id: 'issues.badges' }))
+        .expectNone()
+      assert.isNull(s.model.editing)
+      assert.strictEqual(s.model.prompt, 'Add a page')
       // Looking at a run's changes is for everyone.
-      Story.message(Workshop.Message.ClickedShowChanges({ runId: 'live' })),
-      Story.model(next => assert.deepStrictEqual(next.shown, ['live'])),
-    )
-  })
+      s.send(Message.ClickedShowChanges({ runId: 'live' }))
+      assert.deepStrictEqual(s.model.shown, ['live'])
+    }).pipe(Effect.scoped),
+  )
 
-  it('gives roles to others, and closes the settings form of a member who loses the role', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model()),
+  it.effect('gives roles to others, and closes the settings form of a member who loses the role', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
       // Not to oneself, and only to members who exist.
-      Story.message(Workshop.Message.ClickedSetRole({ memberId: ada.id, role: 'member' })),
-      Story.message(Workshop.Message.ClickedSetRole({ memberId: 'nobody', role: 'admin' })),
-      Story.message(Workshop.Message.ClickedSetRole({ memberId: grace.id, role: 'admin' })),
-      Command.expectExact(Workshop.SetRole({ memberId: grace.id, role: 'admin', actorId: ada.id })),
-      Command.resolve(Workshop.SetRole, Workshop.Message.SucceededRole()),
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'related' })),
-      Story.model(next => assert.isNotNull(next.editing)),
-      Story.message(Workshop.Message.GotShell({ shell: { me: { ...ada, role: 'member' }, counts: { my: 0, ENG: 0, DES: 0 }, nav: [] } })),
-      Story.model(next => assert.isNull(next.editing)),
-    )
-  })
+      s.send(Message.ClickedSetRole({ memberId: ada.id, role: 'member' }))
+        .send(Message.ClickedSetRole({ memberId: 'nobody', role: 'admin' }))
+        .expectNone()
+        .send(Message.ClickedSetRole({ memberId: grace.id, role: 'admin' }))
+        .expectExact(
+          Commands.SetRole.make({
+            memberId: grace.id,
+            role: 'admin',
+            actorId: ada.id,
+          }),
+        )
+        .resolve(Commands.SetRole, done)
+        .send(Message.ClickedEditSettings({ extension: 'related' }))
+      assert.isNotNull(s.model.editing)
+      s.send(
+        Message.GotShell({
+          shell: {
+            me: { ...ada, role: 'member' },
+            counts: { my: 0, ENG: 0, DES: 0 },
+            nav: [],
+          },
+        }),
+      )
+      assert.isNull(s.model.editing)
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: extensions off and on (Story)', () => {
-  it('turns an extension off and on, for administrators only', () => {
-    const off: ExtensionStatus = { ...standup, state: 'disabled', running: null }
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [], ada, 'extensions')),
-      Story.message(Workshop.Message.ClickedToggleExtension({ extension: 'nothing' })),
-      Command.expectNone(),
-      Story.message(Workshop.Message.ClickedToggleExtension({ extension: 'standup' })),
-      Command.expectExact(Workshop.SetEnabled({ extension: 'standup', enabled: false })),
-      Command.resolve(Workshop.SetEnabled, Workshop.Message.CompletedSettings({ message: 'Turned off.' })),
-      Story.message(Workshop.Message.GotExtensions({ extensions: [off, related] })),
-      Story.message(Workshop.Message.ClickedToggleExtension({ extension: 'standup' })),
-      Command.expectExact(Workshop.SetEnabled({ extension: 'standup', enabled: true })),
-      Command.resolve(Workshop.SetEnabled, Workshop.Message.CompletedSettings({ message: 'Turned on.' })),
-    )
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [], grace, 'extensions')),
-      Story.message(Workshop.Message.ClickedToggleExtension({ extension: 'standup' })),
-      Command.expectNone(),
-    )
-  })
+  it.effect('turns an extension off and on, for administrators only', () =>
+    Effect.gen(function* () {
+      const off: ExtensionStatus = {
+        ...standup,
+        state: 'disabled',
+        running: null,
+      }
+      const s = yield* story([], [], ada, 'extensions')
+      s.send(Message.ClickedToggleExtension({ extension: 'nothing' }))
+        .expectNone()
+        .send(Message.ClickedToggleExtension({ extension: 'standup' }))
+        .expectExact(Commands.SetEnabled.make({ extension: 'standup', enabled: false }))
+        .resolve(Commands.SetEnabled, 'Turned off.')
+        .send(Message.GotExtensions({ extensions: [off, related] }))
+        .send(Message.ClickedToggleExtension({ extension: 'standup' }))
+        .expectExact(Commands.SetEnabled.make({ extension: 'standup', enabled: true }))
+        .resolve(Commands.SetEnabled, 'Turned on.')
+      assert.strictEqual(s.model.notice, 'Turned on.')
+      const member = yield* story([], [], grace, 'extensions')
+      member.send(Message.ClickedToggleExtension({ extension: 'standup' })).expectNone()
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: what you can customize (Story)', () => {
-  it('fills the prompt with an example, for administrators only', () => {
-    const example = CUSTOMIZATIONS.find(each => each.id === 'issues.badges')!.example
-    Story.story(
-      Workshop.update,
-      Story.given(model()),
-      Story.message(Workshop.Message.ClickedTryExample({ id: 'nothing' })),
-      Story.model(next => assert.strictEqual(next.prompt, '')),
-      Story.message(Workshop.Message.ClickedTryExample({ id: 'issues.badges' })),
-      Story.model(next => assert.strictEqual(next.prompt, example)),
-    )
-    // From another section: a new conversation opens with it.
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [], ada, 'customize')),
-      Story.message(Workshop.Message.ClickedTryExample({ id: 'issues.badges' })),
-      Story.model(next => {
-        assert.strictEqual(next.section, 'chat')
-        assert.isNull(next.thread)
-        assert.strictEqual(next.prompt, example)
-      }),
-      Command.expectExact(Workshop.PushUrl({ url: '/extensions/chat' })),
-      Command.resolve(Workshop.PushUrl, Workshop.Message.CompletedBrowserAction()),
-    )
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [], grace)),
-      Story.message(Workshop.Message.ClickedTryExample({ id: 'issues.badges' })),
-      Story.model(next => assert.strictEqual(next.prompt, '')),
-    )
-  })
+  it.effect('fills the prompt with an example, for administrators only', () =>
+    Effect.gen(function* () {
+      const example = CUSTOMIZATIONS.find(each => each.id === 'issues.badges')!.example
+      const s = yield* story()
+      s.send(Message.ClickedTryExample({ id: 'nothing' }))
+      assert.strictEqual(s.model.prompt, '')
+      s.send(Message.ClickedTryExample({ id: 'issues.badges' })).expectNone()
+      assert.strictEqual(s.model.prompt, example)
+      // From another section: a new conversation opens with it.
+      const other = yield* story([], [], ada, 'customize')
+      other.send(Message.ClickedTryExample({ id: 'issues.badges' }))
+      assert.strictEqual(other.model.section, 'chat')
+      assert.isNull(other.model.thread)
+      assert.strictEqual(other.model.prompt, example)
+      other.expectExact(PushUrl.make({ url: '/extensions/chat' })).resolve(PushUrl, Component.noop)
+      const member = yield* story([], [], grace)
+      member.send(Message.ClickedTryExample({ id: 'issues.badges' }))
+      assert.strictEqual(member.model.prompt, '')
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: secrets and your own settings (Story)', () => {
-  it('starts a secret empty, sends it as typed, and removes it for administrators only', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model()),
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'related' })),
-      Story.model(next => assert.deepStrictEqual(next.editing?.values, { max: '5', urgentAction: 'true', token: '' })),
-      Story.message(Workshop.Message.ClickedClearSecret({ key: 'max' })),
-      Story.message(Workshop.Message.ClickedClearSecret({ key: 'token' })),
-      Command.expectExact(Workshop.ClearSecret({ extension: 'related', key: 'token', author: ada.name })),
-      Story.model(next => assert.isNull(next.editing)),
-      Command.resolve(Workshop.ClearSecret, Workshop.Message.CompletedSettings({ message: 'Removed.' })),
-    )
-  })
+  it.effect('starts a secret empty, sends it as typed, and removes it for administrators only', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(Message.ClickedEditSettings({ extension: 'related' }))
+      assert.deepStrictEqual(s.model.editing?.values, {
+        max: '5',
+        urgentAction: 'true',
+        token: '',
+      })
+      s.send(Message.ClickedClearSecret({ key: 'max' }))
+        .expectNone()
+        .send(Message.ClickedClearSecret({ key: 'token' }))
+        .expectExact(
+          Commands.ClearSecret.make({
+            extension: 'related',
+            key: 'token',
+            author: ada.name,
+          }),
+        )
+      assert.isNull(s.model.editing)
+      s.resolve(Commands.ClearSecret, 'Removed.')
+    }).pipe(Effect.scoped),
+  )
 
-  it('lets every member change and reset their own values, and nothing else', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [], grace)),
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'related' })),
-      Story.model(next => assert.isNull(next.editing)),
-      Story.message(Workshop.Message.ClickedEditMine({ extension: 'related' })),
-      Story.model(next => assert.deepStrictEqual(next.editing, { extension: 'related', values: { max: '3' }, mine: true })),
-      Story.message(Workshop.Message.ClickedClearSecret({ key: 'token' })),
-      Story.message(Workshop.Message.ChangedSetting({ key: 'max', value: '2' })),
-      Story.message(Workshop.Message.SubmittedSettings()),
-      Command.expectExact(Workshop.ConfigureMine({ extension: 'related', memberId: grace.id, values: { max: '2' } })),
-      Command.resolve(Workshop.ConfigureMine, Workshop.Message.CompletedSettings({ message: 'Saved your settings.' })),
-      Story.message(Workshop.Message.ClickedResetMine({ extension: 'related' })),
-      Command.expectExact(Workshop.ResetMine({ extension: 'related', memberId: grace.id })),
-      Command.resolve(Workshop.ResetMine, Workshop.Message.CompletedSettings({ message: 'Back on the defaults.' })),
-    )
-  })
+  it.effect('lets every member change and reset their own values, and nothing else', () =>
+    Effect.gen(function* () {
+      const s = yield* story([], [], grace)
+      s.send(Message.ClickedEditSettings({ extension: 'related' }))
+      assert.isNull(s.model.editing)
+      s.send(Message.ClickedEditMine({ extension: 'related' }))
+      assert.deepStrictEqual(s.model.editing, {
+        extension: 'related',
+        values: { max: '3' },
+        mine: true,
+      })
+      s.send(Message.ClickedClearSecret({ key: 'token' }))
+        .send(Message.ChangedSetting({ key: 'max', value: '2' }))
+        .send(Message.SubmittedSettings())
+        .expectExact(
+          Commands.ConfigureMine.make({
+            extension: 'related',
+            memberId: grace.id,
+            values: { max: '2' },
+          }),
+        )
+        .resolve(Commands.ConfigureMine, 'Saved your settings.')
+        .send(Message.ClickedResetMine({ extension: 'related' }))
+        .expectExact(
+          Commands.ResetMine.make({
+            extension: 'related',
+            memberId: grace.id,
+          }),
+        )
+        .resolve(Commands.ResetMine, 'Back on the defaults.')
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: settings (Story)', () => {
-  it('edits an extension’s settings as text and sends them to configure', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model()),
+  it.effect('edits an extension’s settings as text and sends them to configure', () =>
+    Effect.gen(function* () {
+      const s = yield* story()
       // An extension without settings has no form.
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'standup' })),
-      Story.model(next => assert.isNull(next.editing)),
-      Story.message(Workshop.Message.ClickedEditSettings({ extension: 'related' })),
-      Story.model(next => assert.deepStrictEqual(next.editing, { extension: 'related', values: { max: '5', urgentAction: 'true', token: '' }, mine: false })),
-      Story.message(Workshop.Message.ChangedSetting({ key: 'max', value: '8' })),
-      // Keys that are not settings are ignored.
-      Story.message(Workshop.Message.ChangedSetting({ key: 'other', value: 'x' })),
-      Story.message(Workshop.Message.ClickedToggleSetting({ key: 'urgentAction' })),
-      Story.message(Workshop.Message.SubmittedSettings()),
-      Command.expectExact(
-        Workshop.Configure({ extension: 'related', values: { max: '8', urgentAction: 'false', token: '' }, author: ada.name }),
-      ),
-      Story.model(next => assert.isNull(next.editing)),
-      Command.resolve(Workshop.Configure, Workshop.Message.CompletedSettings({ message: 'Saved.' })),
-      Story.model(next => assert.strictEqual(next.notice, 'Saved.')),
-    )
-  })
+      s.send(Message.ClickedEditSettings({ extension: 'standup' }))
+      assert.isNull(s.model.editing)
+      s.send(Message.ClickedEditSettings({ extension: 'related' }))
+      assert.deepStrictEqual(s.model.editing, {
+        extension: 'related',
+        values: { max: '5', urgentAction: 'true', token: '' },
+        mine: false,
+      })
+      s.send(Message.ChangedSetting({ key: 'max', value: '8' }))
+        // Keys that are not settings are ignored.
+        .send(Message.ChangedSetting({ key: 'other', value: 'x' }))
+        .send(Message.ClickedToggleSetting({ key: 'urgentAction' }))
+        .send(Message.SubmittedSettings())
+        .expectExact(
+          Commands.Configure.make({
+            extension: 'related',
+            values: { max: '8', urgentAction: 'false', token: '' },
+            author: ada.name,
+          }),
+        )
+      assert.isNull(s.model.editing)
+      s.resolve(Commands.Configure, 'Saved.')
+      assert.strictEqual(s.model.notice, 'Saved.')
+    }).pipe(Effect.scoped),
+  )
 
-  it('undoes only applied settings changes', () => {
-    Story.story(
-      Workshop.update,
-      Story.given(model([], [change('one', 'reverted'), change('two', 'applied')])),
-      Story.message(Workshop.Message.ClickedUndoSettings({ changeId: 'one' })),
-      Story.message(Workshop.Message.ClickedUndoSettings({ changeId: 'two' })),
-      Command.expectExact(Workshop.UndoSettings({ changeId: 'two' })),
-      Command.resolve(Workshop.UndoSettings, Workshop.Message.CompletedSettings({ message: 'Undone.' })),
-    )
-  })
+  it.effect('undoes only applied settings changes', () =>
+    Effect.gen(function* () {
+      const s = yield* story([], [change('one', 'reverted'), change('two', 'applied')])
+      s.send(Message.ClickedUndoSettings({ changeId: 'one' }))
+        .expectNone()
+        .send(Message.ClickedUndoSettings({ changeId: 'two' }))
+        .expectExact(Commands.UndoSettings.make({ changeId: 'two' }))
+        .resolve(Commands.UndoSettings, 'Undone.')
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('workshop: the page over HTTP', () => {
@@ -419,8 +574,15 @@ describe('workshop: the page over HTTP', () => {
   const contributions = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* Contributions
-      yield* registry.slot({ slot: 'issue.sidebar', id: 'related', content: () => Stream.never })
-      yield* registry.command({ id: 'related.mark-urgent', run: () => Effect.succeed('') })
+      yield* registry.slot({
+        slot: 'issue.sidebar',
+        id: 'related',
+        content: () => Stream.never,
+      })
+      yield* registry.command({
+        id: 'related.mark-urgent',
+        run: () => Effect.succeed(''),
+      })
     }).pipe(Effect.provideService(CurrentExtension, 'related')),
   ).pipe(Layer.provideMerge(Contributions.layer))
   const pageHost = Layer.succeed(
@@ -432,41 +594,45 @@ describe('workshop: the page over HTTP', () => {
       pages: Effect.succeed([{ name: 'standup', paths: ['/standup'], owner: 'standup' }]),
     }),
   )
-  const services = Layer.mergeAll(
-    Store.layer,
-    contributions,
-    pageHost,
-    Layer.succeed(
-      Changes,
-      Changes.of({
-        changes: Stream.make([run('one', 'installed'), run('two', 'failed'), run('three', 'review')]),
-        current: Effect.succeed([run('one', 'installed'), run('two', 'failed'), run('three', 'review')]),
-        start: () => Effect.succeed('four'),
-        activity: runId => Stream.make(runId === 'three' ? activity : []),
-        undo: () => Effect.fail(new UndoRefused({ message: 'no' })),
-        approve: () => Effect.void,
-        reject: () => Effect.void,
-        diff: runId => (runId === 'three' ? Effect.succeed([fileDiff]) : Effect.fail(new ReviewRefused({ message: 'no' }))),
-      }),
-    ),
-    Layer.succeed(
-      Extensions,
-      Extensions.of({
-        changes: Stream.make([standup, related]),
-        current: Effect.succeed([standup, related]),
-        reload: () => Effect.void,
-        configure: () => Effect.fail('not in this test'),
-        undoSettings: () => Effect.void,
-        settingsChanges: Stream.make([change('two', 'applied')]),
-        currentSettingsChanges: Effect.succeed([change('two', 'applied')]),
-        clearSecrets: () => Effect.fail('not in this test'),
-        memberSettings: () => Stream.make([relatedMine]),
-        configureMember: () => Effect.void,
-        resetMember: () => Effect.void,
-        setEnabled: () => Effect.void,
-        islandCode: () => Effect.succeedNone,
-        reportIslandError: () => Effect.void,
-      }),
+  const services = Workshop.commands.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Store.layer,
+        contributions,
+        pageHost,
+        Layer.succeed(
+          Changes,
+          Changes.of({
+            changes: Stream.make([run('one', 'installed'), run('two', 'failed'), run('three', 'review')]),
+            current: Effect.succeed([run('one', 'installed'), run('two', 'failed'), run('three', 'review')]),
+            start: () => Effect.succeed('four'),
+            activity: runId => Stream.make(runId === 'three' ? activity : []),
+            undo: () => Effect.fail(new UndoRefused({ message: 'no' })),
+            approve: () => Effect.void,
+            reject: () => Effect.void,
+            diff: runId => (runId === 'three' ? Effect.succeed([fileDiff]) : Effect.fail(new ReviewRefused({ message: 'no' }))),
+          }),
+        ),
+        Layer.succeed(
+          Extensions,
+          Extensions.of({
+            changes: Stream.make([standup, related]),
+            current: Effect.succeed([standup, related]),
+            reload: () => Effect.void,
+            configure: () => Effect.fail('not in this test'),
+            undoSettings: () => Effect.void,
+            settingsChanges: Stream.make([change('two', 'applied')]),
+            currentSettingsChanges: Effect.succeed([change('two', 'applied')]),
+            clearSecrets: () => Effect.fail('not in this test'),
+            memberSettings: () => Stream.make([relatedMine]),
+            configureMember: () => Effect.void,
+            resetMember: () => Effect.void,
+            setEnabled: () => Effect.void,
+            islandCode: () => Effect.succeedNone,
+            reportIslandError: () => Effect.void,
+          }),
+        ),
+      ),
     ),
   )
 
@@ -475,7 +641,14 @@ describe('workshop: the page over HTTP', () => {
   const sections = async (handler: Parameters<typeof openPage>[0], name: string) => {
     const cookie = `${USER_COOKIE_NAME}=${cookieValue(name)}`
     const html: Record<string, string> = {}
-    for (const path of ['/extensions', '/extensions/chat', '/extensions/chat/three', '/extensions/changes', '/extensions/customize', '/extensions/people']) {
+    for (const path of [
+      '/extensions',
+      '/extensions/chat',
+      '/extensions/chat/three',
+      '/extensions/changes',
+      '/extensions/customize',
+      '/extensions/people',
+    ]) {
       const page = await openPage(handler, path, cookie)
       assert.strictEqual(page.response.status, 200, path)
       html[path] = page.html
@@ -484,7 +657,7 @@ describe('workshop: the page over HTTP', () => {
   }
 
   it('renders each section for an administrator', async () => {
-    const server = serve(Workshop.program, options, undefined, services)
+    const server = serve(Workshop.page, options, undefined, services)
     try {
       const html = await sections(server.handler, 'Ada')
       const extensions = html['/extensions']!
@@ -543,7 +716,7 @@ describe('workshop: the page over HTTP', () => {
   })
 
   it('streams what the agent does in a conversation', async () => {
-    const server = serve(Workshop.program, options, undefined, services)
+    const server = serve(Workshop.page, options, undefined, services)
     try {
       const page = await openPage(server.handler, '/extensions/chat/three', `${USER_COOKIE_NAME}=${cookieValue('Ada')}`)
       const stream = await readUntil(await openStream(server.handler, page), 'Typecheck')
@@ -557,7 +730,7 @@ describe('workshop: the page over HTTP', () => {
   })
 
   it('shows a member the runs and their changes, but nothing to change', async () => {
-    const server = serve(Workshop.program, options, undefined, services)
+    const server = serve(Workshop.page, options, undefined, services)
     try {
       const html = await sections(server.handler, 'Grace')
       const all = Object.values(html).join('\n')
@@ -566,7 +739,16 @@ describe('workshop: the page over HTTP', () => {
       assert.notInclude(all, 'id="new-chat"')
       assert.include(html['/extensions/changes']!, 'id="run-three"')
       assert.include(html['/extensions/changes']!, 'Waiting for an administrator')
-      for (const id of ['approve-three', 'reject-three', 'undo-one', 'settings-related', 'undo-settings-two', 'role-ada', 'toggle-standup', 'suggest-issues-badges']) {
+      for (const id of [
+        'approve-three',
+        'reject-three',
+        'undo-one',
+        'settings-related',
+        'undo-settings-two',
+        'role-ada',
+        'toggle-standup',
+        'suggest-issues-badges',
+      ]) {
         assert.notInclude(all, `id="${id}"`)
       }
       assert.include(html['/extensions/changes']!, 'id="changes-one"')

@@ -2,7 +2,7 @@
   "name": "@hyper-effect/island",
   "version": "0.1.2",
   "private": true,
-  "description": "Foldkit islands in hyper-effect pages: the Schema contract, server rendering, the browser custom element and a Vite preset.",
+  "description": "Effect UI components that run in the browser inside a hyper-effect page: the Schema contract, the Mount that runs them and the server view.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,21 +12,17 @@
   "homepage": "https://github.com/Potti1234/hyper-effect/tree/main/packages/island#readme",
   "bugs": "https://github.com/Potti1234/hyper-effect/issues",
   "keywords": [
-    "foldkit",
     "effect",
+    "effect-ui",
     "islands",
-    "custom elements",
-    "vite"
+    "datastar"
   ],
   "engines": {
     "node": ">=22.19"
   },
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./contract": "./src/contract.ts",
-    "./client": "./src/client.ts",
-    "./vite": "./src/vite.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -36,18 +32,9 @@
     "@hyper-effect/core": "0.1.2"
   },
   "peerDependencies": {
-    "effect": "~4.1.0",
-    "foldkit": "~0.170.0",
-    "vite": "^8.0.0"
-  },
-  "peerDependenciesMeta": {
-    "vite": {
-      "optional": true
-    }
+    "effect": "~4.2.0"
   },
   "devDependencies": {
-    "effect": "4.1.2",
-    "foldkit": "0.170.0",
-    "vite": "^8.3.5"
+    "effect": "4.2.0"
   }
 }

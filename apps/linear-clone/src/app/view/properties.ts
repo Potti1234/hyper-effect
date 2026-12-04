@@ -1,7 +1,8 @@
 import { Option, Schema as S } from 'effect'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
-import * as Icon from '@/lib/icon'
+import { Icon } from '@/crease/ui/icon'
 
 import {
   type Issue,
@@ -91,26 +92,26 @@ export const propertyItems = (
 }
 
 export const propertyIcon = <Msg>(
+  h: Html.H<Msg>,
   field: PickerField,
   value: string,
   members: ReadonlyArray<Member>,
-  h: HtmlBuilder<Msg>,
-): Html | undefined => {
+): View.Content<Msg> | undefined => {
   switch (field) {
     case 'status':
-      return Option.match(S.decodeUnknownOption(Status)(value), { onNone: () => undefined, onSome: status => statusIcon(status, h) })
+      return Option.match(S.decodeUnknownOption(Status)(value), { onNone: () => undefined, onSome: status => statusIcon(h, status) })
     case 'priority':
-      return Option.match(S.decodeUnknownOption(Priority)(Number(value)), { onNone: () => undefined, onSome: priority => priorityIcon(priority, h) })
+      return Option.match(S.decodeUnknownOption(Priority)(Number(value)), { onNone: () => undefined, onSome: priority => priorityIcon(h, priority) })
     case 'assignee':
-      return avatar(members.find(member => member.id === value), h, 'xs')
+      return avatar(h, members.find(member => member.id === value), 'xs')
     case 'labels':
-      return labelDot(value, h)
+      return labelDot(h, value)
     case 'team': {
       const team = TEAMS.find(candidate => candidate.key === value)
-      return team === undefined ? undefined : teamBadge(team.color, team.key.charAt(0), h, 'size-4 text-[9px]')
+      return team === undefined ? undefined : teamBadge(h, team.color, team.key.charAt(0), 'size-4 text-[9px]')
     }
     default:
-      return Icon.icon('arrow-right', { class: 'size-3.5' }, h)
+      return Icon(h, { name: 'arrow-right', className: 'size-3.5' })
   }
 }
 

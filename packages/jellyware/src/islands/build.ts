@@ -5,10 +5,13 @@ import { build } from 'esbuild'
 import { Effect, Option } from 'effect'
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 
+import { FRAME_PATH } from './contract.ts'
+
 /* Building an extension's islands and serving their frames.
 
    Each island is bundled with esbuild into one module for the browser: its
-   files, Effect, Foldkit and what it imports from the app, minified. The
+   files, Effect with Effect UI (`effect/ui`, `effect/ui/html`), jellyware's
+   frame runtime (`runIsland`) and what it imports from the app, minified. The
    code is kept in memory by its hash; the frame's address names the hash,
    so a frame is cached for good and a new version gets a new address.
 
@@ -56,7 +59,7 @@ export const buildIsland = (entry: string, options: Readonly<{ tsconfig?: string
 
 /** Where a built island's frame is served. */
 export const frameSrc = (extension: string, name: string, hash: string) =>
-  `/_jellyware/islands/${encodeURIComponent(extension)}/${encodeURIComponent(name)}/${hash}`
+  `${FRAME_PATH}${encodeURIComponent(extension)}/${encodeURIComponent(name)}/${hash}`
 
 const escapeScript = (code: string) => code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
 

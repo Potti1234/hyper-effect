@@ -1,4 +1,4 @@
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { Html } from 'effect/ui/html'
 
 import * as Island from '@hyper-effect/island'
 
@@ -12,7 +12,10 @@ import { Chart, type ChartKind, type ChartSeries, MAX_SERIES } from './chart-con
 
      chart({ id: 'done-per-day', kind: 'bar', label: 'Issues done per day',
              x: ['2026-11-20', ...], series: [{ id: 'eng', label: 'Engineering', values: [3, ...] }],
-             unit: 'issues', onClick: point => Message.ClickedDay({ x: point.x }) }, h) */
+             unit: 'issues', onClick: point => Message.ClickedDay({ x: point.x }) }, h)
+
+   An Effect UI component that runs in the browser (@hyper-effect/island);
+   the app's client entry (src/client.ts) registers it. */
 
 export type ChartPoint = Readonly<{ index: number; x: string; series: string | null }>
 
@@ -39,26 +42,22 @@ export type ChartConfig<Message> = Readonly<{
   class?: string
 }>
 
-export const chart = <Message>(config: ChartConfig<Message>, h: HtmlBuilder<Message>): Html => {
+export const chart = <Message>(config: ChartConfig<Message>, h: Html.H<Message>) => {
   const onClick = config.onClick
-  return Island.view(
-    Chart,
-    {
-      id: config.id,
-      props: {
-        kind: config.kind,
-        x: config.x,
-        series: config.series.slice(0, MAX_SERIES),
-        stacked: config.stacked ?? false,
-        unit: config.unit ?? '',
-        decimals: config.decimals ?? 0,
-        height: config.height ?? 240,
-        label: config.label,
-        clickable: onClick !== undefined,
-      },
-      ...(onClick === undefined ? {} : { onEvent: event => onClick({ index: event.index, x: event.x, series: event.series }) }),
-      class: config.class ?? 'block w-full',
+  return Island.view(h, Chart, {
+    id: config.id,
+    props: {
+      kind: config.kind,
+      x: config.x,
+      series: config.series.slice(0, MAX_SERIES),
+      stacked: config.stacked ?? false,
+      unit: config.unit ?? '',
+      decimals: config.decimals ?? 0,
+      height: config.height ?? 240,
+      label: config.label,
+      clickable: onClick !== undefined,
     },
-    h,
-  )
+    ...(onClick === undefined ? {} : { onEvent: event => onClick({ index: event.index, x: event.x, series: event.series }) }),
+    class: config.class ?? 'block w-full',
+  })
 }

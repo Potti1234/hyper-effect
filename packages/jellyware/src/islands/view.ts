@@ -1,9 +1,9 @@
-import { Context, type Effect, Schema as S } from 'effect'
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import { Context, type Effect, Option, Schema as S } from 'effect'
+import { Component, Mount } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
-import * as Island from '@hyper-effect/island'
-
-import { HOST_TAG, type IslandSpec } from './contract.ts'
+import type { IslandSpec } from './contract.ts'
+import { IslandFrame } from './host.ts'
 
 /* On the server: what an extension renders for one of its islands, and
    where it finds the frame of the version that runs. */
@@ -18,7 +18,7 @@ export class ExtensionIslands extends Context.Service<
   }
 >()('@hyper-effect/jellyware/ExtensionIslands') {}
 
-export type IslandViewConfig<Props, Event, Message> = Readonly<{
+export type IslandViewConfig<Props, Event, Msg> = Readonly<{
   /** Stable and unique on the page: the frame lives as long as it does. */
   id: string
   /** From `ExtensionIslands.src(name)`. */
@@ -28,30 +28,39 @@ export type IslandViewConfig<Props, Event, Message> = Readonly<{
   label: string
   /** In pixels; without it, the frame is as tall as its content. */
   height?: number
-  /** Turns the island's events into Messages (null drops one). They come
-   *  from the browser: check them in update. */
-  onEvent?: (event: Event) => Message | null
+  /** Turns the island's events into Messages (undefined drops one). They
+   *  come from the browser: check them in update. Without it, the frame's
+   *  events are not sent to the server. */
+  onEvent?: (event: Event) => Msg | undefined
   class?: string
 }>
 
-/** The host element of an island, with its props; the page binds its
- *  events like any island's. */
-export const islandView = <Props, Event, Message>(
-  spec: IslandSpec<Props, Event>,
-  config: IslandViewConfig<Props, Event, Message>,
-  h: HtmlBuilder<Message>,
-): Html =>
-  Island.view(
-    {
-      tag: HOST_TAG,
-      Props: S.Struct({ src: S.String, height: S.NullOr(S.Number), label: S.String, props: spec.Props }),
-      Event: spec.Event,
-    },
-    {
-      id: config.id,
-      props: { src: config.src, height: config.height ?? null, label: config.label, props: config.props },
-      ...(config.onEvent === undefined ? {} : { onEvent: config.onEvent }),
-      class: config.class ?? 'block w-full',
-    },
-    h,
-  )
+/** The element that holds an island's frame; the browser runs the
+ *  `IslandFrame` Mount on it (host.ts), and the island's events come back
+ *  decoded with its Event Schema. */
+export const islandView = <Props, Event, Msg>(spec: IslandSpec<Props, Event>, config: IslandViewConfig<Props, Event, Msg>, h: Html.H<Msg>) => {
+  const encodeProps = S.encodeSync(S.toCodecJson(spec.Props))
+  const decodeEvent = S.decodeUnknownOption(S.toCodecJson(spec.Event))
+  const onEvent = config.onEvent
+  const mount = IslandFrame({
+    src: config.src,
+    height: config.height ?? null,
+    label: config.label,
+    // Plain JSON: the Mount in the browser knows no contract.
+    props: encodeProps(config.props) as S.Json,
+    emits: onEvent !== undefined,
+  })
+  // A custom element, as before the port: pages and checks find islands by it.
+  return h
+    .el('jellyware-island')
+    .key(config.id)
+    .attrs({ id: config.id, 'data-jellyware-island': spec.name, class: config.class ?? 'block w-full' })
+    .onMount(
+      Mount.map(mount, raw =>
+        Option.match(decodeEvent(raw), {
+          onNone: () => Component.noop,
+          onSome: event => onEvent?.(event) ?? Component.noop,
+        }),
+      ),
+    )
+}

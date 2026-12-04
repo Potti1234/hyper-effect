@@ -2,6 +2,8 @@
 
 The proposed architecture in eight parts, what each takes from Graft, bb and Powermove, the changes it needs in `@hyper-effect/core`, and what is still unverified. Nothing here is built yet.
 
+Written for the Foldkit version of hyper-effect (2026-11-23) and kept as the design record. Since 2026-12-04 pages are Effect UI components: `program` below is now a page made with `Hyper.page`, regions and `ClientMessage` lists are gone (the browser posts events to handlers the server rendered), and `foldkit` no longer has to resolve to the host's copy.
+
 ## Overview
 
 | Part | Where it comes from | Lives in |

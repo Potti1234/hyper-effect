@@ -1,34 +1,36 @@
-import { Clock, Effect, Match as M, Schema as S, Stream } from 'effect'
-import { Command } from 'foldkit'
-import type { Document, Html, HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
-import { Subscription } from 'foldkit'
-import type { Update } from 'foldkit'
+import { Clock, Effect, Schema as S, Stream } from 'effect'
+import { Command, Head, Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import type { Program } from '../../src/program'
+import { page as makePage } from '../../src/page'
+import { type Handler, nodeOf, openStream, type Page, payloads, readUntil } from '../../src/testing'
 
-/* Test fixture: the greeter spike with plain Foldkit elements instead of
-   crease/ui, so core's tests depend on nothing but Foldkit. Same Model,
-   Messages, Command and Subscription as examples/dispatch/src/app/greeter.ts. */
+/* Test fixture: the greeter spike with plain elements instead of crease
+   components, so core's tests depend on nothing but Effect UI. Same Model,
+   Messages, Command and Subscription as examples/dispatch/src/app/greeter.ts.
+
+   What the tests rely on: the title `hyper-effect (<count>)`, the buttons
+   labelled Increment and Decrement, the input `#name` in the form
+   `#greeting`, the button text `Save greeting`, the 400 ms save and the
+   clock. */
 
 // MODEL
 
 const Idle = S.TaggedStruct('Idle', {})
 const Saving = S.TaggedStruct('Saving', { name: S.String })
-const SaveState = S.Union([Idle, Saving])
 
 export const Model = S.Struct({
   count: S.Number,
   name: S.String,
   greetings: S.Array(S.String),
-  saveState: SaveState,
+  saveState: S.Union([Idle, Saving]),
   serverTime: S.String,
 })
 export type Model = typeof Model.Type
 
 // MESSAGE
 
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   ClickedIncrement: {},
   ClickedDecrement: {},
   ChangedName: { name: S.String },
@@ -38,137 +40,110 @@ export const Message = defineMessageUnion({
 })
 export type Message = typeof Message.Type
 
-/** Messages a browser may post. Command results and clock ticks are absent,
- *  so a client cannot forge them. */
-export const ClientMessage = S.Union([
-  Message.ClickedIncrement,
-  Message.ClickedDecrement,
-  Message.SubmittedGreeting,
-])
-export type ClientMessage = typeof ClientMessage.Type
-
 // COMMAND
 
-export const SaveGreeting = Command.define('SaveGreeting', {
-  args: { name: S.String },
-  messages: [Message.SucceededSaveGreeting],
-  execute: ({ name }) =>
-    Effect.sleep('400 millis').pipe(
-      Effect.as(Message.SucceededSaveGreeting({ greeting: `Hello, ${name}!` })),
-    ),
-})
-
-// INIT
-
-export const init = (): Update.Return<Model, Message> => ({
-  model: {
-    count: 0,
-    name: '',
-    greetings: [],
-    saveState: Idle.make({}),
-    serverTime: '--:--:--',
-  },
-})
-
-// UPDATE
-
-type UpdateReturn = Update.Return<Model, Message>
-
-export const update = (model: Model, message: Message): UpdateReturn =>
-  M.value(message).pipe(
-    M.withReturnType<UpdateReturn>(),
-    M.tagsExhaustive({
-      ClickedIncrement: () => ({ model: { ...model, count: model.count + 1 } }),
-      ClickedDecrement: () => ({ model: { ...model, count: model.count - 1 } }),
-      ChangedName: ({ name }) => ({ model: { ...model, name } }),
-      SubmittedGreeting: () => {
-        const name = model.name.trim()
-        if (name === '' || model.saveState._tag === 'Saving') {
-          return { model }
-        }
-        return {
-          model: { ...model, saveState: Saving.make({ name }) },
-          commands: [SaveGreeting({ name })],
-        }
-      },
-      SucceededSaveGreeting: ({ greeting }) => ({
-        model: {
-          ...model,
-          name: '',
-          greetings: [greeting, ...model.greetings],
-          saveState: Idle.make({}),
-        },
-      }),
-      TickedClock: ({ time }) => ({ model: { ...model, serverTime: time } }),
-    }),
-  )
+export const SaveGreeting = Command.make('SaveGreeting', { args: { name: S.String } }, ({ name }) =>
+  Effect.sleep('400 millis').pipe(Effect.as(Message.SucceededSaveGreeting({ greeting: `Hello, ${name}!` }))),
+)
 
 // SUBSCRIPTION
 
-export const subscriptions = Subscription.make<Model, Message>()(entry => ({
-  clock: entry(
-    {},
-    {
-      modelToDependencies: () => ({}),
-      dependenciesToStream: () =>
-        Stream.tick('1 second').pipe(
-          Stream.mapEffect(() => Clock.currentTimeMillis),
-          Stream.map(millis =>
-            Message.TickedClock({
-              time: new Date(millis).toISOString().slice(11, 19),
-            }),
-          ),
-        ),
-    },
+const clock = Subscription.make(
+  'clock',
+  Stream.tick('1 second').pipe(
+    Stream.mapEffect(() => Clock.currentTimeMillis),
+    Stream.map(millis => Message.TickedClock({ time: new Date(millis).toISOString().slice(11, 19) })),
   ),
-}))
+)
 
-// VIEW
+// COMPONENT
 
-const greetingForm = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.form(
-    [h.OnSubmit(Message.SubmittedGreeting())],
-    [
-      h.label([h.For('name')], ['Your name']),
-      h.input([
-        h.Id('name'),
-        h.Type('text'),
-        h.Value(model.name),
-        h.Placeholder('Ada'),
-        h.OnInput(name => Message.ChangedName({ name })),
-      ]),
-      h.button(
-        [
-          h.Type('submit'),
-          h.Disabled(model.name.trim() === '' || model.saveState._tag === 'Saving'),
-        ],
-        [model.saveState._tag === 'Saving' ? 'Saving...' : 'Save greeting'],
-      ),
-    ],
-  )
+export const initial: Model = { count: 0, name: '', greetings: [], saveState: Idle.make({}), serverTime: '--:--:--' }
 
-export const view = (model: Model, h: HtmlBuilder<Message>): Document => ({
-  title: `hyper-effect (${model.count})`,
-  body: h.main(
-    [],
-    [
-      h.button([h.AriaLabel('Decrement'), h.OnClick(Message.ClickedDecrement())], ['-']),
-      h.span([], [model.count.toString()]),
-      h.button([h.AriaLabel('Increment'), h.OnClick(Message.ClickedIncrement())], ['+']),
-      greetingForm(model, h),
-      h.ul([], model.greetings.map(greeting => h.li([], [greeting]))),
-      h.p([], ['Server time ', model.serverTime]),
-    ],
-  ),
+export const definition = Html.component({
+  name: 'Greeter',
+  model: Model,
+  message: Message,
 })
 
-export const program: Program<Model, Message, ClientMessage> = {
-  name: 'greeter',
-  Model,
-  ClientMessage,
-  flags: () => Effect.void,
-  init,
+export const update = definition.update({
+  ClickedIncrement: $ => $.evolve({ count: $.model.count + 1 }),
+  ClickedDecrement: $ => $.evolve({ count: $.model.count - 1 }),
+  ChangedName: ($, { name }) => $.evolve({ name }),
+  SubmittedGreeting: $ => {
+    const name = $.model.name.trim()
+    if (name === '' || $.model.saveState._tag === 'Saving') return $.model
+    return $.evolve({ saveState: Saving.make({ name }) }).run(SaveGreeting.make({ name }))
+  },
+  SucceededSaveGreeting: ($, { greeting }) =>
+    $.evolve({ name: '', greetings: [greeting, ...$.model.greetings], saveState: Idle.make({}) }),
+  TickedClock: ($, { time }) => $.evolve({ serverTime: time }),
+})
+
+export const view = definition.view((h, model) => {
+  const isSaving = model.saveState._tag === 'Saving'
+  return h.main.children(
+    h.button.attr('aria-label', 'Decrement').on('click', Message.ClickedDecrement()).children('-'),
+    h.span.attr('id', 'count').children(String(model.count)),
+    h.button.attr('aria-label', 'Increment').on('click', Message.ClickedIncrement()).children('+'),
+    h.form
+      .attr('id', 'greeting')
+      .on('submit', Message.SubmittedGreeting(), { preventDefault: true })
+      .children(
+        h.label.attr('for', 'name').children('Your name'),
+        h.input
+          .attr('id', 'name')
+          .attr('type', 'text')
+          .attr('placeholder', 'Ada')
+          .value(model.name)
+          .on('input', ({ value }) => Message.ChangedName({ name: value })),
+        h.button
+          .attr('type', 'submit')
+          .disabled(model.name.trim() === '' || isSaving)
+          .children(isSaving ? 'Saving...' : 'Save greeting'),
+      ),
+    h.ul.attr('id', 'greetings').children(model.greetings.map(greeting => h.li.key(greeting).children(greeting))),
+    h.p.children('Server time ', model.serverTime),
+  )
+})
+
+export const Greeter = definition.make({
+  init: () => initial,
   update,
+  subscriptions: () => [clock],
+  head: $ => [Head.title(`hyper-effect (${$.model.count})`)],
   view,
-  subscriptions,
+})
+
+export const page = makePage({
+  name: 'greeter',
+  component: Greeter,
+  props: () => Effect.succeed({}),
+})
+
+/** The page under another name, so tests sharing a store stay apart. */
+export const named = (name: string) => ({ ...page, name })
+
+// WHAT A BROWSER POSTS
+
+/** The `data-eui-n` of the greeter's elements in a rendered page. */
+export const nodes = (html: string) => ({
+  increment: nodeOf(html, /aria-label="Increment"/),
+  decrement: nodeOf(html, /aria-label="Decrement"/),
+  name: nodeOf(html, /id="name"/),
+  form: nodeOf(html, /id="greeting"/),
+})
+
+/** Batch `i`: one click on Increment. `html` is a page of the session (node
+ *  ids are the same for every greeter session). */
+export const increment = (html: string, i: number) => ({
+  i,
+  b: [{ n: nodes(html).increment, e: 'click', p: payloads.click }],
+})
+
+/** The count in the title the stream sends first (the whole page). */
+export const countOn = async (handler: Handler, page: Pick<Page, 'program' | 'sessionId' | 'cookie'>) => {
+  const text = await readUntil(await openStream(handler, page), 'data: title')
+  const count = text.match(/hyper-effect \((\d+)\)/)?.[1]
+  return count === undefined ? undefined : Number(count)
 }

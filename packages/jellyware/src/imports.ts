@@ -37,7 +37,7 @@ export type NamedImports = Readonly<{ module: string; names: ReadonlyArray<strin
 
 export type ImportRules = Readonly<{
   /** What an extension may import. A string allows a whole module: `name`
-   *  allows `name` and its subpaths (`foldkit` allows `foldkit/html`);
+   *  allows `name` and its subpaths (`effect/ui` allows `effect/ui/html`);
    *  `prefix*` every specifier that starts with `prefix`; `=name` exactly
    *  `name`. `NamedImports` allows some names of one module. */
   allow: ReadonlyArray<string | NamedImports>
@@ -83,6 +83,32 @@ export const DEFAULT_GLOBALS: ReadonlyArray<string> = [
 ]
 
 export const DEFAULT_NAMES: ReadonlyArray<string> = ['Config', 'ConfigProvider']
+
+/** What an extension needs of Effect and Effect UI, to put in an app's
+ *  `allow`: Effect's root module, the Effect UI modules a page or an island
+ *  is written with, and the kit. Left out: Effect's other subpaths (HTTP,
+ *  platform, persistence), Effect UI's internals and testing, and the
+ *  modules that take over the page or reach past the component
+ *  (`Renderer`, `Router`, `MessageLog`, `QueryPersistence`, `BrowserHost`,
+ *  `BrowserRouter`, `HtmlHydrate`, `HtmlScheduler`, `HtmlServer`). `Mount`
+ *  is left out too: the browser knows the mounts of the client bundle the
+ *  app built when it started, never an extension's; an extension's browser
+ *  code is an island (`runIsland`, `islandView`). */
+export const EFFECT_UI_IMPORTS: ReadonlyArray<string | NamedImports> = [
+  '=effect',
+  {
+    module: 'effect/ui',
+    names: ['Command', 'Component', 'Feature', 'Head', 'Query', 'Route', 'Subscription', 'UiAtom', 'UiSchema', 'UiStruct', 'Validation', 'View', 'Virtualizer'],
+  },
+  {
+    module: 'effect/ui/html',
+    names: ['Canvas', 'Html', 'HtmlCommand', 'HtmlFiles', 'HtmlHead', 'HtmlImages', 'HtmlKeyboard', 'HtmlSubscription', 'Markdown'],
+  },
+  '=effect/ui/kit',
+]
+
+/** Effect UI's Stories and Scenes, for an app's `testAllow`. */
+export const EFFECT_UI_TEST_IMPORTS: ReadonlyArray<string> = ['=effect/ui/testing', '=effect/ui/html/testing']
 
 const SCRIPT = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 

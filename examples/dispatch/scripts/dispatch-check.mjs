@@ -233,6 +233,10 @@ const otherTab = await b.context.newPage()
 const otherStream = waitForStream(otherTab)
 await otherTab.goto(`${base}/`)
 await otherStream
+// The map reports that it loaded, an event of its own: let it arrive first,
+// so the click below is the tab's next event.
+await otherTab.waitForFunction(() => document.querySelector('[data-slot="map"]')?.getAttribute('data-map-state') === 'ready', null, { timeout: 15000 }).catch(() => {})
+await otherTab.waitForTimeout(500)
 await b.page.goto(`${base}/`)
 await b.page.getByRole('button', { name: 'Sign out' }).click()
 await b.page.waitForURL(/\/login/, { timeout: 5000 }).catch(() => {})

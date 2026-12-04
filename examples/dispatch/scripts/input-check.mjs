@@ -20,7 +20,6 @@ const check = (name, ok, detail = '') => {
   results.push({ name, ok })
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`)
 }
-const token = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const open = async name => {
@@ -43,20 +42,18 @@ const b = await open('Input B')
 
 // B changes shared state every 250 ms, so A's page morphs all the while.
 let churning = true
-const churn = b.page.evaluate(
-  async ({ take, reopen }) => {
-    const endpoint = document.querySelector('#hyper-control').getAttribute('data-signals:_he').replace(/^'|'$/g, '')
-    for (let q = 1; q <= 400 && !window.stopChurn; q += 1) {
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'datastar-request': 'true' },
-        body: JSON.stringify({ m: q % 2 ? take : reopen, q, p: {} }),
-      })
-      await new Promise(resolve => setTimeout(resolve, 250))
-    }
-  },
-  { take: token({ _tag: 'ClickedTakeIncident', id: 'INC-101' }), reopen: token({ _tag: 'ClickedReopenIncident', id: 'INC-101' }) },
-)
+const churn = b.page.evaluate(async () => {
+  // Take, resolve and reopen INC-101 in turn, by clicking B's own page.
+  document.querySelector('#row-INC-101').click()
+  await new Promise(resolve => setTimeout(resolve, 500))
+  for (let q = 1; q <= 400 && !window.stopChurn; q += 1) {
+    const action = [...document.querySelectorAll('#selection button')].find(button =>
+      ['Take it', 'Resolve', 'Reopen'].includes(button.textContent.trim()),
+    )
+    action?.click()
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+})
 
 // ── 1. IME composition in the search field ────────────────────────────────
 const search = a.page.getByLabel('Search incidents')

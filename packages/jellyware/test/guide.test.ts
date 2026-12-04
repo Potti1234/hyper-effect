@@ -59,10 +59,10 @@ const mounted: Array<HostedPage> = []
 const host = Layer.succeed(
   PageHost,
   PageHost.of({
-    mount: program =>
+    mount: page =>
       Effect.flatMap(PageOwner, owner =>
         Effect.sync(() => {
-          mounted.push({ name: program.name, paths: [`/${program.name}`], owner })
+          mounted.push({ name: page.name, paths: [`/${page.name}`], owner })
         }),
       ),
     mountRoutes: () => Effect.void,

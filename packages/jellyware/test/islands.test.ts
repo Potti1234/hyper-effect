@@ -1,14 +1,20 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { afterAll, assert, describe, it } from '@effect/vitest'
-import { type Context, Effect, Layer, Option } from 'effect'
+import { type Context, Effect, Layer, Option, Schema as S } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
+import { HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 
 import { Contributions } from '../src/contributions'
 import { graph } from '../src/graft'
 import { buildIsland, framePage } from '../src/islands/build'
-import { fromFrame, toFrame } from '../src/islands/contract'
+import { defineIsland, fromFrame, isFrameSrc, toFrame } from '../src/islands/contract'
+import { IslandFrame } from '../src/islands/host'
+import { islandView } from '../src/islands/view'
 import { Extensions, layer } from '../src/loader'
 
 /* Extensions' own browser code: built per version, served in a frame with
@@ -42,6 +48,15 @@ export default Layer.effectDiscard(
 `
 
 write('drawn', { 'extension.ts': entry('board'), 'board.ts': "import { mark } from './mark.ts'\ndocument.title = mark('board')\n", 'mark.ts': 'export const mark = (text: string) => `<${text}>`\n' }, { board: 'board.ts' })
+// A real island: an Effect UI component run by `runIsland`.
+write(
+  'counter',
+  {
+    'extension.ts': entry('count'),
+    'count.ts': readFileSync(join(import.meta.dirname, 'fixtures', 'counter-island.ts'), 'utf8'),
+  },
+  { count: 'count.ts' },
+)
 write('broken', { 'extension.ts': entry('board'), 'board.ts': 'export const = 1\n' }, { board: 'board.ts' })
 write('misnamed', { 'extension.ts': entry('other'), 'board.ts': 'export {}\n' }, { board: 'board.ts' })
 write('escaping', { 'extension.ts': entry('board') }, { board: '../drawn/board.ts' })
@@ -84,6 +99,93 @@ describe('islands', () => {
   }, 30_000)
 })
 
+describe('an Effect UI island', () => {
+  it('bundles with Effect UI and the frame runtime, and no Foldkit', async () => {
+    const { code, hash } = await Effect.runPromise(buildIsland(join(directory, 'counter', 'count.ts')))
+    assert.match(hash, /^[0-9a-f]{16}$/)
+    // The frame's protocol and the component are in it.
+    assert.include(code, '"ready"')
+    assert.include(code, 'Counter')
+    assert.notInclude(code.toLowerCase(), 'foldkit')
+    // It runs with no network: the bundle never calls fetch.
+    assert.notMatch(code, /\bfetch\(/)
+  }, 30_000)
+})
+
+/* The page's side, on the server: `islandView` renders the element with the
+   `IslandFrame` Mount (props encoded as JSON for the browser) and turns the
+   frame's events into Messages with the Event Schema. */
+const Calendar = defineIsland({
+  name: 'calendar',
+  Props: S.Struct({ from: S.Date, days: S.Number }),
+  Event: S.TaggedStruct('ClickedDay', { date: S.String }),
+})
+const PageMessage = UiSchema.TaggedEnum({ PickedDay: { date: S.String } })
+const CalendarPage = Html.component({
+  name: 'CalendarPage',
+  props: S.Struct({ listen: S.Boolean }),
+  model: S.Struct({ picked: S.NullOr(S.String) }),
+  message: PageMessage,
+}).make({
+  init: () => ({ picked: null }),
+  update: ($, message) => $.set({ picked: message.date }),
+  view: (h, model) =>
+    h.div(
+      h.p(`Picked: ${model.picked ?? 'none'}`),
+      islandView(
+        Calendar,
+        {
+          id: 'calendar',
+          src: '/_jellyware/islands/activity/calendar/0123456789abcdef',
+          label: 'Activity calendar',
+          props: { from: new Date('2026-01-05T00:00:00.000Z'), days: 7 },
+          ...(h.props.listen ? { onEvent: (event: typeof Calendar.Event.Type) => PageMessage.PickedDay({ date: event.date }) } : {}),
+        },
+        h,
+      ),
+    ),
+})
+
+describe('islandView', () => {
+  it.effect('mounts the frame with JSON props and turns its events into Messages', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CalendarPage, { listen: true })
+      s.expectMount(
+        IslandFrame({
+          src: '/_jellyware/islands/activity/calendar/0123456789abcdef',
+          height: null,
+          label: 'Activity calendar',
+          props: { from: '2026-01-05T00:00:00.000Z', days: 7 },
+          emits: true,
+        }),
+      )
+        .mounted(IslandFrame, { _tag: 'ClickedDay', date: '2026-01-06' })
+        .expect(Locator.text('Picked: 2026-01-06'))
+        .toExist()
+        // What the Event Schema refuses (it comes from the browser) is dropped.
+        .mounted(IslandFrame, { _tag: 'Navigate', to: '/' })
+        .mounted(IslandFrame, 'ClickedDay')
+        .expect(Locator.text('Picked: 2026-01-06'))
+        .toExist()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('asks the browser for no events when the page does not listen', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CalendarPage, { listen: false })
+      s.expectMount(
+        IslandFrame({
+          src: '/_jellyware/islands/activity/calendar/0123456789abcdef',
+          height: null,
+          label: 'Activity calendar',
+          props: { from: '2026-01-05T00:00:00.000Z', days: 7 },
+          emits: false,
+        }),
+      )
+    }).pipe(Effect.scoped),
+  )
+})
+
 describe('frames', () => {
   it('runs only its own script, with no network, and cannot be closed early', async () => {
     const { code } = await Effect.runPromise(buildIsland(join(directory, 'drawn', 'board.ts')))
@@ -104,5 +206,11 @@ describe('frames', () => {
     assert.isNull(fromFrame({ type: 'navigate', to: '/' }))
     assert.isNull(fromFrame('ready'))
     assert.deepStrictEqual(toFrame({ type: 'theme', dark: 'yes' }), { type: 'theme', dark: false })
+    // The page loads frames of this app only.
+    assert.isTrue(isFrameSrc('/_jellyware/islands/drawn/board/0123456789abcdef'))
+    assert.isFalse(isFrameSrc('//evil.test/_jellyware/islands/x'))
+    assert.isFalse(isFrameSrc('https://evil.test/_jellyware/islands/x'))
+    assert.isFalse(isFrameSrc('/_jellyware/islands/../../logout'))
+    assert.isFalse(isFrameSrc('/other'))
   })
 })

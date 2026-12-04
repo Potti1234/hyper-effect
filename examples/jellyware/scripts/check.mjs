@@ -35,7 +35,7 @@ const signIn = async (name, path = '/team/ENG') => {
   const stream = page.waitForRequest(request => request.url().includes('/stream'))
   await page.getByRole('button', { name: 'Sign in' }).click()
   await stream
-  await page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   const person = { page, errors }
   people.push(person)
   return person
@@ -45,7 +45,7 @@ const visit = async (page, path) => {
   const stream = page.waitForRequest(request => request.url().includes('/stream'))
   await page.goto(`${base}${path}`)
   await stream
-  await page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   await settle(page)
 }
 const rowsText = page => page.evaluate(() => [...document.querySelectorAll('#issue-list [id^="row-"]')].map(row => row.id.slice(4)))
@@ -98,7 +98,7 @@ try {
   await ada.page.keyboard.press('Escape')
   await until(ada.page, () => document.querySelector('#picker') === null)
   await ada.page.reload()
-  await ada.page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await ada.page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   check('a filtered URL opens filtered', await until(ada.page, () =>
     document.querySelector('[data-filter="status"]') !== null &&
     [...document.querySelectorAll('#issue-list [id^="row-"]')].every(row => row.dataset.status === 'in_progress'),
@@ -178,7 +178,7 @@ try {
   // ISSUE PAGE + PRESENCE
   await ada.page.locator(`#row-${created} a`).click()
   await ada.page.waitForURL(`**/issue/${created}`)
-  await ada.page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await ada.page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   await visit(grace.page, `/issue/${created}`)
   check('the issue page shows title, description and properties', await until(ada.page, text =>
     document.querySelector('#issue-title')?.value === text &&
@@ -282,14 +282,14 @@ try {
   const toOpen = await ada.page.evaluate(() => document.querySelector('[data-selected="true"]')?.id.slice(4))
   await ada.page.keyboard.press('Enter')
   check('Enter opens the selected issue', await ada.page.waitForURL(`**/issue/${toOpen}`, { timeout: TIMEOUT }).then(() => true, () => false))
-  await ada.page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await ada.page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   await settle(ada.page)
   await ada.page.keyboard.press('Escape')
   check('Esc on an issue goes back to its list', await ada.page.waitForURL('**/team/ENG', { timeout: TIMEOUT }).then(() => true, () => false))
 
   // j moves the selection in the page itself (a local effect), before the
   // server has seen the key; the server then agrees.
-  await ada.page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await ada.page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   await settle(ada.page)
   const moved = await ada.page.evaluate(() => {
     const before = document.querySelector('#issue-list [data-selected="true"]')?.id
@@ -301,21 +301,27 @@ try {
   await settle(ada.page)
   check('the server agrees with the moved selection', await ada.page.evaluate(id => document.querySelector('#issue-list [data-selected="true"]')?.id === id, moved))
 
-  // ? opens the shortcuts dialog: a styled crease dialog whose ShowDialog
-  // runs in the page and replies to the server.
+  // ? opens the shortcuts dialog: a styled crease dialog on Effect UI's kit,
+  // a role=dialog popup that is open while it has data-open and gone once
+  // closed (the Foldkit one was a native <dialog> with `open`).
   await ada.page.focus('#layout-list')
   await ada.page.keyboard.press('Shift+?')
-  check('? opens the styled shortcuts dialog with focus inside', await until(ada.page, () => document.querySelector('#shortcuts-help')?.open === true && document.activeElement?.closest('#shortcuts-help') != null))
+  check('? opens the styled shortcuts dialog with focus inside', await until(ada.page, () => document.querySelector('#shortcuts-help[data-open]') !== null && document.activeElement?.closest('#shortcuts-help') != null))
   check('the rest of the page is inert while it is open', await ada.page.evaluate(() => document.querySelector('#issue-list')?.closest('[inert]') != null))
   await ada.page.keyboard.press('Escape')
-  check('Esc closes it and the page is usable again', await until(ada.page, () => document.querySelector('#shortcuts-help')?.open === false && document.querySelector('[inert]') === null))
+  check('Esc closes it and the page is usable again', await until(ada.page, () => document.querySelector('#shortcuts-help') === null && document.querySelector('[inert]') === null))
   check('focus returns to what had it before the dialog opened', await until(ada.page, () => document.activeElement?.id === 'layout-list'))
 
-  // The ⋯ menu (crease dropdown-menu, activateOnHover: false): hover is CSS,
-  // so moving over its items sends nothing; choosing an item works.
+  // The ⋯ menu (crease dropdown-menu, highlightItemOnHover: false): hover is
+  // CSS, so moving over its items sends nothing; choosing an item works. The
+  // kit keeps a closed menu in the page as a hidden popover (Foldkit removed
+  // it), so closed means no visible menu.
   await visit(ada.page, `/issue/${toOpen}`)
   await ada.page.getByRole('button', { name: 'Issue actions' }).click()
   await ada.page.getByRole('menuitem', { name: 'Back to list' }).waitFor({ timeout: TIMEOUT })
+  // The kit menu reports its own opening (first frame, end of the open
+  // transition, the release delay after ~200 ms); count only what follows.
+  await ada.page.waitForTimeout(400)
   let hoverPosts = 0
   const countPost = request => {
     if (request.method() === 'POST') hoverPosts += 1
@@ -326,14 +332,14 @@ try {
   ada.page.off('request', countPost)
   check('hovering the menu items sends no requests', hoverPosts === 0, `${hoverPosts} posts`)
   await ada.page.keyboard.press('Escape')
-  check('Esc closes the menu and focus returns to its trigger', await until(ada.page, () => document.querySelector('[role="menu"]') === null && document.activeElement?.getAttribute('aria-label') === 'Issue actions'))
+  check('Esc closes the menu and focus returns to its trigger', await until(ada.page, () => document.querySelector('[role="menu"]')?.checkVisibility() !== true && document.activeElement?.getAttribute('aria-label') === 'Issue actions'))
   await ada.page.getByRole('button', { name: 'Issue actions' }).click()
   await ada.page.getByRole('menuitem', { name: 'Back to list' }).waitFor({ timeout: TIMEOUT })
   await ada.page.getByRole('menuitem', { name: 'Back to list' }).click()
   check('a menu item chosen with the pointer works', await ada.page.waitForURL('**/team/ENG', { timeout: TIMEOUT }).then(() => true, () => false))
 
   // Theme (dark mode follows the person on every open page).
-  await ada.page.waitForFunction(() => document.querySelector('#hyper-keys[data-hyper-keys]') !== null)
+  await ada.page.waitForFunction(() => document.querySelector('[data-eui-listen*="keydown"]') !== null)
   await ada.page.locator('#theme-toggle').click()
   check('dark mode', await until(ada.page, () => document.querySelector('#app')?.classList.contains('dark')))
   await ada.page.locator('#theme-toggle').click()

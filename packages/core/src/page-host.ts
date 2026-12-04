@@ -2,8 +2,8 @@ import { Cause, Context, Data, Effect, Layer, type Scope, Semaphore } from 'effe
 import { HttpRouter, HttpServerError, HttpServerRequest, type HttpServerResponse } from 'effect/http'
 import type { KeyValueStore } from 'effect/persistence'
 
-import type { Program } from './program.ts'
-import { serveDatastar, servedPage, type Options, type PageRoute } from './server.ts'
+import type { Page } from './page.ts'
+import { dedupeShared, serveDatastar, servedPage, type Options, type PageRoute } from './server.ts'
 
 /* Pages added and removed while the server runs.
 
@@ -62,14 +62,14 @@ const GATE = 1_000_000
 export class PageHost extends Context.Service<
   PageHost,
   {
-    /** Serves `program` until the current scope closes. Closing it closes
+    /** Serves `page` until the current scope closes. Closing it closes
      *  the page's live sessions and completes their snapshot writes. */
-    readonly mount: <Model, Message, ClientMessage extends Message, Flags, R>(
-      program: Program<Model, Message, ClientMessage, Flags, R>,
+    readonly mount: <Props, R, Events>(
+      page: Page<Props, R, Events>,
       options?: Options<R>,
     ) => Effect.Effect<void, PageConflict, Scope.Scope | R | KeyValueStore.KeyValueStore>
     /** Serves routes under a page's name until the current scope closes,
-     *  as `mount` does for a program: for a page served elsewhere (another
+     *  as `mount` does for a page: for a page served elsewhere (another
      *  process), whose routes forward its requests. `drain` closes its live
      *  sessions with final snapshots when another version takes over. */
     readonly mountRoutes: (
@@ -117,7 +117,7 @@ export const pageHost: Layer.Layer<PageHost, never, HttpRouter.HttpRouter> = Lay
         const pages = newest(all)
         const next = yield* HttpRouter.make
         // The router throws on a collision; that arrives here as a defect.
-        yield* next.addAll(pages.flatMap(page => page.routes)).pipe(
+        yield* next.addAll(dedupeShared(pages.flatMap(page => page.routes))).pipe(
           Effect.catchCause(cause => Effect.fail(String(Cause.squash(cause)))),
         )
         const leaving = served.filter(page => !pages.some(other => other.id === page.id))
@@ -191,8 +191,8 @@ export const pageHost: Layer.Layer<PageHost, never, HttpRouter.HttpRouter> = Lay
         })
 
     return PageHost.of({
-      mount: (program, options = {}) =>
-        Effect.flatMap(servedPage(program, options), ({ routes, drain }) => mountRoutes({ name: program.name, routes, drain })),
+      mount: (page, options = {}) =>
+        Effect.flatMap(servedPage(page, options), ({ routes, drain }) => mountRoutes({ name: page.name, routes, drain })),
       mountRoutes,
       names: Effect.sync(() => served.map(page => page.name)),
       pages: Effect.sync(() =>

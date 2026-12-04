@@ -1,4 +1,4 @@
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { Html } from 'effect/ui/html'
 
 import * as Island from '@hyper-effect/island'
 
@@ -43,11 +43,9 @@ export type MapConfig<Message> = Readonly<{
   class?: string
 }>
 
-export const map = <Message>(config: MapConfig<Message>, h: HtmlBuilder<Message>): Html => {
+export const map = <Message>(config: MapConfig<Message>, h: Html.H<Message>) => {
   const { onClickPlace, onPick } = config
-  return Island.view(
-    PlaceMap,
-    {
+  return Island.view(h, PlaceMap, {
       id: config.id,
       props: {
         places: config.places.map(place => ({
@@ -73,11 +71,9 @@ export const map = <Message>(config: MapConfig<Message>, h: HtmlBuilder<Message>
             // An event the page did not ask for (a browser can post any) is dropped.
             onEvent: event =>
               event._tag === 'ClickedPlace'
-                ? (onClickPlace?.(event.id) ?? null)
-                : (onPick?.({ longitude: event.longitude, latitude: event.latitude }) ?? null),
+                ? onClickPlace?.(event.id)
+                : onPick?.({ longitude: event.longitude, latitude: event.latitude }),
           }),
       class: config.class ?? 'block w-full',
-    },
-    h,
-  )
+  })
 }

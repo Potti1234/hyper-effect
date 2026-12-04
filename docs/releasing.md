@@ -4,8 +4,8 @@ Three packages are published to npm, always together and at the same version:
 
 | Package | What it is |
 | --- | --- |
-| `@hyper-effect/core` | the server: pages, sessions, regions, bindings, stores |
-| `@hyper-effect/island` | Foldkit islands for hyper-effect pages |
+| `@hyper-effect/core` | the server: pages, sessions, the browser client, stores |
+| `@hyper-effect/island` | Effect UI islands for hyper-effect pages |
 | `create-hyper-effect` | `npm create hyper-effect <name>` |
 
 Everything else in the repository (apps, examples, the root) is private and never published.
@@ -27,7 +27,9 @@ In the workspace, `package.json` exports keep pointing at `src/*.ts` and the pac
 
 0.x releases may still change the API (a minor bump). For a prerelease line again: `npx changeset pre enter <tag>` in a PR; `tools/build/publish.mjs` publishes any prerelease version on the dist-tag named in it.
 
-Core deep-imports Foldkit's serializer and uses Foldkit's experimental server API, so its peer range covers one Foldkit minor (`~0.170.0`). Each Foldkit minor needs a hyper-effect release; the weekly Latest Foldkit workflow says when one breaks.
+Core and island run on Effect UI, which ships inside `effect` and is marked unstable. Their peer range covers one Effect minor (`~4.2.0`), and each Effect minor needs a hyper-effect release.
+
+Effect UI needs a patch (`patches/effect+4.2.0.patch`, applied by `patch-package` on install; see [guide.md](guide.md#the-effect-patch)). The repository applies it, but a package cannot patch its consumer's `effect`. Until the changes are in Effect itself, an app outside this repository has to apply the same patch. Apps made by `create-hyper-effect` do not do this yet.
 
 ## Checks
 

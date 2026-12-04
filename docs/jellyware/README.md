@@ -2,6 +2,8 @@
 
 Research and design notes for an extension system that lets users change a running hyper-effect app by prompting an agent. Status as of 2026-11-23: the page host is in core, the loader in `packages/jellyware`, and `examples/jellyware` runs an extension that is swapped while pages are open ([design.md](design.md#verified-in-the-example-2026-11-23)). Prompts on its `/extensions` page go through the change pipeline to pi and can be undone ([design.md](design.md#what-is-built-2026-11-23)). Extensions add pages, sidebar entries, and cards with actions in the issue page ([design.md](design.md#4-slots-in-existing-pages)), and have settings that are changed on `/extensions`, put back when the extension fails with them, and undone ([open-work.md](open-work.md#settings-for-extensions-built-2026-11-24)). Risks and what is left: [open-work.md](open-work.md).
 
+These notes were written while hyper-effect ran on Foldkit. Since 2026-12-04 it runs on Effect UI: a page is `Hyper.page({ name, component, ... })` where the notes say program, and an extension's islands are Effect UI components. The design did not change.
+
 ## What jellyware means here
 
 A user describes a change in words. An agent writes or edits an extension. The running app validates the extension, loads it without a restart, and shows it to open pages through the usual Datastar morphs. Every change can be undone.
@@ -9,7 +11,7 @@ A user describes a change in words. An agent writes or edits an extension. The r
 Scope of a first version:
 
 - **In:** server-rendered pages, navigation entries, declarative contributions to slots in existing pages, commands, stores and settings, written by the team's own agent and trusted.
-- **Out:** browser code (islands), extensions from strangers, extensions that run in another process.
+- **Out:** browser code (islands), extensions from strangers, extensions that run in another process. All three were built later: see [open-work.md](open-work.md).
 
 ## Documents
 
@@ -27,7 +29,7 @@ Scope of a first version:
 - **hyper-effect's router cannot remove routes.** Effect's `HttpRouter` accepts routes added after the server starts, but has no removal, and re-adding a path throws. Mounting a page as an extension needs a route host in core that registers fixed routes once and dispatches to the programs mounted now ([design.md](design.md#1-a-page-host-in-core)).
 - **bb and Powermove use the same model.** A folder with a manifest and one entry function; registrations owned by the extension and released together; esbuild plus a cache-busting re-import; shared libraries taken from the host; the old version kept when a reload fails; no sandbox for the team's own extensions ([prior-art.md](prior-art.md)).
 - **Powermove's agent pipeline is the one to copy.** The agent edits a staging copy, the app validates an immutable snapshot of it, swaps it in under a journal, and records each agent run as a change set that can be undone ([prior-art.md](prior-art.md#agent-pipeline)).
-- **Foldkit pages are closed.** A page's Model and Message are fixed Schemas, so extension code cannot run inside another page's update and view. Extensions contribute whole pages, or data that host pages render in slots ([design.md](design.md#4-slots-in-existing-pages)).
+- **Pages are closed.** A page's Model and Message are fixed Schemas, so extension code cannot run inside another page's update and view. (Written for Foldkit; still true on Effect UI.) Extensions contribute whole pages, or data that host pages render in slots ([design.md](design.md#4-slots-in-existing-pages)).
 
 ## Decisions (2026-11-23)
 

@@ -2,7 +2,7 @@
   "name": "hyper-effect-monorepo",
   "version": "0.0.0",
   "private": true,
-  "description": "The Elm architecture on the server, on Effect: Foldkit views rendered on the server, Datastar in the browser, Foldkit islands for client-side reactivity.",
+  "description": "Effect UI pages rendered on the server, Datastar in the browser, Effect UI islands for client-side reactivity.",
   "type": "module",
   "engines": {
     "node": ">=22.19"
@@ -13,6 +13,7 @@
     "apps/*"
   ],
   "scripts": {
+    "postinstall": "patch-package --error-on-fail",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "build": "npm run build -w @hyper-effect/core -w @hyper-effect/island",
@@ -44,16 +45,20 @@
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
-    "@effect/vitest": "4.1.2",
+    "@effect/vitest": "4.2.0",
     "@types/node": "^22.0.0",
     "eslint": "^9.39.5",
     "parse5": "^8.0.1",
     "tsx": "^4.23.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.1",
-    "vitest": "^5.0.5"
+    "vitest": "^5.0.5",
+    "patch-package": "8.0.1"
   },
   "overrides": {
-    "@effect/platform-node-shared": "4.1.2"
+    "@graftland/graft": {
+      "effect": "$effect",
+      "@effect/platform-node": "4.2.0"
+    }
   }
 }
