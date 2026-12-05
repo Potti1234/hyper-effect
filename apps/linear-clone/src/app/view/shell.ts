@@ -1,8 +1,8 @@
-import type { Html, HtmlBuilder } from 'foldkit/html'
+import type { View } from 'effect/ui'
+import type { Html } from 'effect/ui/html'
 
-import * as Icon from '@/lib/icon'
-import { cn } from '@/lib/utils'
-import { kbd } from '@/ui/kbd'
+import { Icon, type IconName } from '@/crease/ui/icon'
+import { Kbd } from '@/crease/ui/kbd'
 
 import { type Member, TEAMS, firstName } from '../domain'
 import { avatar, teamBadge } from './icons'
@@ -26,7 +26,7 @@ export type SidebarProps<Msg> = Readonly<{
   onToggleTheme: Msg
 }>
 
-export const VIEWS: ReadonlyArray<Readonly<{ href: string; label: string; icon: string }>> = [
+export const VIEWS: ReadonlyArray<Readonly<{ href: string; label: string; icon: IconName }>> = [
   { href: '/issues?label=bug&status=todo,in_progress,in_review', label: 'Active bugs', icon: 'circle-alert' },
   { href: '/issues?priority=1,2&status=backlog,todo,in_progress,in_review', label: 'Urgent & high', icon: 'zap' },
   { href: '/issues?assignee=none&status=backlog,todo', label: 'Unassigned', icon: 'user-round-x' },
@@ -35,113 +35,91 @@ export const VIEWS: ReadonlyArray<Readonly<{ href: string; label: string; icon: 
 const NAV_ITEM =
   'group flex h-7 w-full items-center gap-2 rounded-md px-2 text-[13px] font-medium text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground'
 
+const ICON_BUTTON =
+  'flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'
+
+const CREATE_BUTTON =
+  'flex size-7 items-center justify-center rounded-md border bg-background text-foreground shadow-xs hover:bg-accent'
+
 const navLink = <Msg>(
-  h: HtmlBuilder<Msg>,
-  config: Readonly<{ href: string; label: string; icon: Html; isActive: boolean; count?: number; indent?: boolean }>,
-): Html =>
-  h.a(
-    [
-      h.Href(config.href),
-      h.Class(cn(NAV_ITEM, config.indent === true && 'pl-7', config.isActive && 'bg-sidebar-accent text-sidebar-foreground')),
-      ...(config.isActive ? [h.AriaCurrent('page')] : []),
-    ],
-    [
-      h.span([h.Class('flex w-4 shrink-0 justify-center text-muted-foreground group-hover:text-sidebar-foreground')], [config.icon]),
-      h.span([h.Class('flex-1 truncate')], [config.label]),
-      ...(config.count === undefined || config.count === 0
-        ? []
-        : [h.span([h.Class('text-[11px] tabular-nums text-muted-foreground')], [String(config.count)])]),
-    ],
-  )
+  h: Html.H<Msg>,
+  config: Readonly<{ href: string; label: string; icon: View.Content<Msg>; isActive: boolean; count?: number; indent?: boolean }>,
+) =>
+  h.a
+    .attrs({ href: config.href, 'aria-current': config.isActive ? 'page' : undefined })
+    .class(NAV_ITEM, config.indent === true && 'pl-7', config.isActive && 'bg-sidebar-accent text-sidebar-foreground')
+    .children(
+      h.span.class('flex w-4 shrink-0 justify-center text-muted-foreground group-hover:text-sidebar-foreground').children(config.icon),
+      h.span.class('flex-1 truncate').children(config.label),
+      config.count === undefined || config.count === 0
+        ? undefined
+        : h.span.class('text-[11px] tabular-nums text-muted-foreground').children(String(config.count)),
+    )
 
-const sectionHeading = <Msg>(h: HtmlBuilder<Msg>, label: string): Html =>
-  h.div([h.Class('px-2 pt-4 pb-1 text-[11px] font-medium text-muted-foreground')], [label])
+const sectionHeading = <Msg>(h: Html.H<Msg>, label: string) =>
+  h.div.class('px-2 pt-4 pb-1 text-[11px] font-medium text-muted-foreground').children(label)
 
-export const sidebar = <Msg>(props: SidebarProps<Msg>, h: HtmlBuilder<Msg>): Html => {
-  const createButton = 'message' in props.onCreate
-    ? h.button(
-        [
-          h.Type('button'),
-          h.Id('sidebar-create'),
-          h.AriaLabel('New issue (C)'),
-          h.Title('New issue  C'),
-          h.Class('flex size-7 items-center justify-center rounded-md border bg-background text-foreground shadow-xs hover:bg-accent'),
-          h.OnClick(props.onCreate.message),
-        ],
-        [Icon.icon('pencil', { class: 'size-3.5' }, h)],
-      )
-    : h.a(
-        [
-          h.Href(props.onCreate.href),
-          h.AriaLabel('New issue (C)'),
-          h.Title('New issue  C'),
-          h.Class('flex size-7 items-center justify-center rounded-md border bg-background text-foreground shadow-xs hover:bg-accent'),
-        ],
-        [Icon.icon('pencil', { class: 'size-3.5' }, h)],
-      )
-  return h.aside(
-    [
-      h.Id('sidebar'),
-      h.AriaLabel('Sidebar'),
-      h.Class('flex h-screen w-60 shrink-0 flex-col border-r bg-sidebar px-2.5 py-2.5 text-sidebar-foreground'),
-    ],
-    [
-      h.div(
-        [h.Class('flex items-center gap-2 px-1 pb-2')],
-        [
-          h.div(
-            [h.Class('flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1')],
-            [
-              h.span(
-                [h.Class('flex size-[22px] items-center justify-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-bold text-white')],
-                ['A'],
-              ),
-              h.span([h.Class('truncate text-[13px] font-semibold')], ['Acme']),
-            ],
-          ),
-          ...(props.onPalette === undefined
-            ? []
-            : [
-                h.button(
-                  [
-                    h.Type('button'),
-                    h.AriaLabel('Command menu (Ctrl+K)'),
-                    h.Title('Command menu  Ctrl K'),
-                    h.Class('flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'),
-                    h.OnClick(props.onPalette),
-                  ],
-                  [Icon.icon('search', { class: 'size-3.5' }, h)],
-                ),
-              ]),
-          createButton,
-        ],
+export const sidebar = <Msg>(h: Html.H<Msg>, props: SidebarProps<Msg>) => {
+  const pencil = Icon(h, { name: 'pencil', className: 'size-3.5' })
+  const createButton =
+    'message' in props.onCreate
+      ? h.button
+          .attrs({ type: 'button', id: 'sidebar-create', 'aria-label': 'New issue (C)', title: 'New issue  C' })
+          .class(CREATE_BUTTON)
+          .on('click', props.onCreate.message)
+          .children(pencil)
+      : h.a
+          .attrs({ href: props.onCreate.href, 'aria-label': 'New issue (C)', title: 'New issue  C' })
+          .class(CREATE_BUTTON)
+          .children(pencil)
+  return h.aside
+    .attrs({ id: 'sidebar', 'aria-label': 'Sidebar' })
+    .class('flex h-screen w-60 shrink-0 flex-col border-r bg-sidebar px-2.5 py-2.5 text-sidebar-foreground')
+    .children(
+      h.div.class('flex items-center gap-2 px-1 pb-2').children(
+        h.div.class('flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1').children(
+          h.span
+            .class(
+              'flex size-[22px] items-center justify-center rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-bold text-white',
+            )
+            .children('A'),
+          h.span.class('truncate text-[13px] font-semibold').children('Acme'),
+        ),
+        props.onPalette === undefined
+          ? undefined
+          : h.button
+              .attrs({ type: 'button', 'aria-label': 'Command menu (Ctrl+K)', title: 'Command menu  Ctrl K' })
+              .class(ICON_BUTTON)
+              .on('click', props.onPalette)
+              .children(Icon(h, { name: 'search', className: 'size-3.5' })),
+        createButton,
       ),
-      h.nav(
-        [h.AriaLabel('Main'), h.Class('flex min-h-0 flex-1 flex-col overflow-y-auto')],
-        [
+      h.nav
+        .attr('aria-label', 'Main')
+        .class('flex min-h-0 flex-1 flex-col overflow-y-auto')
+        .children(
           navLink(h, {
             href: '/my-issues',
             label: 'My issues',
-            icon: Icon.icon('circle-user', { class: 'size-4' }, h),
+            icon: Icon(h, { name: 'circle-user', className: 'size-4' }),
             isActive: props.active === '/my-issues',
             count: props.counts.my,
           }),
           navLink(h, {
             href: '/issues',
             label: 'All issues',
-            icon: Icon.icon('layout-grid', { class: 'size-4' }, h),
+            icon: Icon(h, { name: 'layout-grid', className: 'size-4' }),
             isActive: props.active === '/issues',
           }),
           sectionHeading(h, 'Your teams'),
-          ...TEAMS.flatMap(team => [
-            h.div(
-              [h.Class('flex h-7 items-center gap-2 px-2 text-[13px] font-medium')],
-              [teamBadge(team.color, team.key.charAt(0), h), h.span([h.Class('truncate')], [team.name])],
-            ),
+          TEAMS.flatMap(team => [
+            h.div
+              .class('flex h-7 items-center gap-2 px-2 text-[13px] font-medium')
+              .children(teamBadge(h, team.color, team.key.charAt(0)), h.span.class('truncate').children(team.name)),
             navLink(h, {
               href: `/team/${team.key}`,
               label: 'Issues',
-              icon: Icon.icon('list', { class: 'size-4' }, h),
+              icon: Icon(h, { name: 'list', className: 'size-4' }),
               isActive: props.active === `/team/${team.key}`,
               count: props.counts[team.key],
               indent: true,
@@ -149,59 +127,52 @@ export const sidebar = <Msg>(props: SidebarProps<Msg>, h: HtmlBuilder<Msg>): Htm
             navLink(h, {
               href: `/team/${team.key}?view=board`,
               label: 'Board',
-              icon: Icon.icon('columns-3', { class: 'size-4' }, h),
+              icon: Icon(h, { name: 'columns-3', className: 'size-4' }),
               isActive: props.active === `/team/${team.key}?view=board`,
               indent: true,
             }),
           ]),
           sectionHeading(h, 'Views'),
-          ...VIEWS.map(view =>
+          VIEWS.map(view =>
             navLink(h, {
               href: view.href,
               label: view.label,
-              icon: Icon.icon(view.icon, { class: 'size-4' }, h),
+              icon: Icon(h, { name: view.icon, className: 'size-4' }),
               isActive: props.active === view.href,
             }),
           ),
-        ],
+        ),
+      h.div.class('flex items-center gap-2 border-t px-1 pt-2.5').children(
+        avatar(h, props.me, 'md'),
+        h.span.class('min-w-0 flex-1 truncate text-[13px] font-medium').children(firstName(props.me.name)),
+        h.button
+          .attrs({
+            type: 'button',
+            id: 'theme-toggle',
+            'aria-label': props.isDark ? 'Use light theme' : 'Use dark theme',
+            title: props.isDark ? 'Light theme' : 'Dark theme',
+          })
+          .class(ICON_BUTTON)
+          .on('click', props.onToggleTheme)
+          .children(Icon(h, { name: props.isDark ? 'sun' : 'moon', className: 'size-3.5' })),
+        // Signing out is a navigation (a form post), not an event.
+        h.form.attrs({ method: 'post', action: '/logout' }).children(
+          h.button
+            .attrs({ type: 'submit', 'aria-label': 'Sign out', title: 'Sign out' })
+            .class(ICON_BUTTON)
+            .children(Icon(h, { name: 'log-out', className: 'size-3.5' })),
+        ),
       ),
-      h.div(
-        [h.Class('flex items-center gap-2 border-t px-1 pt-2.5')],
-        [
-          avatar(props.me, h, 'md'),
-          h.span([h.Class('min-w-0 flex-1 truncate text-[13px] font-medium')], [firstName(props.me.name)]),
-          h.button(
-            [
-              h.Type('button'),
-              h.Id('theme-toggle'),
-              h.AriaLabel(props.isDark ? 'Use light theme' : 'Use dark theme'),
-              h.Title(props.isDark ? 'Light theme' : 'Dark theme'),
-              h.Class('flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'),
-              h.OnClick(props.onToggleTheme),
-            ],
-            [Icon.icon(props.isDark ? 'sun' : 'moon', { class: 'size-3.5' }, h)],
-          ),
-          // Signing out is a navigation (a form post), not an event.
-          h.form(
-            [h.Method('post'), h.Action('/logout')],
-            [
-              h.button(
-                [
-                  h.Type('submit'),
-                  h.AriaLabel('Sign out'),
-                  h.Title('Sign out'),
-                  h.Class('flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground'),
-                ],
-                [Icon.icon('log-out', { class: 'size-3.5' }, h)],
-              ),
-            ],
-          ),
-        ],
-      ),
-    ],
-  )
+    )
+}
+
+/** Kbd's own classes with the hint's size (classes are not merged, so the
+ *  overridden ones are left out rather than competing). */
+const HINT_KBD = {
+  root: 'pointer-events-none inline-flex h-[18px] min-w-[18px] items-center justify-center gap-1 rounded-sm bg-muted px-1 font-sans text-[11px] font-medium text-muted-foreground select-none',
+  group: 'inline-flex items-center gap-1',
 }
 
 /** A key hint, as Linear shows next to actions. */
-export const hint = <Msg>(h: HtmlBuilder<Msg>, ...keys: ReadonlyArray<string>): Html =>
-  h.span([h.Class('inline-flex gap-0.5')], keys.map(key => kbd({ children: [key], class: 'h-[18px] min-w-[18px] text-[11px]' }, h)))
+export const hint = <Msg>(h: Html.H<Msg>, ...keys: ReadonlyArray<string>) =>
+  h.span.class('inline-flex gap-0.5').children(keys.map(key => Kbd(h, { children: [key] }, HINT_KBD)))

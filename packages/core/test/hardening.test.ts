@@ -3,33 +3,34 @@ import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
 import { Context, Effect, Layer, Schema as S } from 'effect'
 import { HttpRouter, HttpServer } from 'effect/http'
-import { defineMessageUnion } from 'foldkit/message'
 import { KeyValueStore } from 'effect/persistence'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
+import { DATASTAR_INTEGRITY, DATASTAR_SOURCE } from '../src/datastar-bundle'
 import * as Metrics from '../src/metrics'
-import { PageRedirect, type Program } from '../src/program'
+import { page as makePage, PageRedirect } from '../src/page'
 import type { Options } from '../src/server'
+import * as Hyper from '../src/server'
+import { DATASTAR_PATH } from '../src/server'
 import {
   type Handler,
   makeStore,
+  nodeOf,
   openPage,
   openStream,
+  payloads,
+  postBatch,
   postEvent,
   serve,
-  token,
   waitForSnapshot,
 } from '../src/testing'
 
-import * as Greeter from './fixtures/greeter'
-import { DATASTAR_INTEGRITY, DATASTAR_SOURCE } from '../src/datastar-bundle'
-import * as Hyper from '../src/server'
-import { DATASTAR_PATH } from '../src/server'
+import { increment, named } from './fixtures/greeter'
 
 /* The hardening on top of experiment 2: authentication, the page's
    Content-Security-Policy, per-client page limits, sealed and expiring
    snapshots, and origin checks behind proxies. */
-
-const increment = (q: number) => ({ m: token({ _tag: 'ClickedIncrement' }), q })
 
 const get = (handler: Handler, path: string, headers: Readonly<Record<string, string>> = {}) =>
   handler(new Request(`http://localhost${path}`, { headers }))
@@ -42,25 +43,23 @@ const decodeNavigation = (body: string): string | undefined => {
 
 // AUTHENTICATION
 
-const Message = defineMessageUnion({ ClickedIncrement: {} })
-type Message = typeof Message.Type
+const Message = UiSchema.TaggedEnum({ ClickedIncrement: {} })
+const Label = S.Struct({ label: S.String })
+const Member = Html.component({ name: 'Member', props: Label, model: Label, message: Message }).make({
+  init: $ => ({ label: $.props.label }),
+  update: { ClickedIncrement: $ => $.model },
+  view: (h, model) => h.button.attr('id', 'member').on('click', Message.ClickedIncrement()).children(model.label),
+})
 
 /** A page for signed-in users only; the "session cookie" is just `user`. */
-const members: Program<string, Message, Message, string> = {
+const members = makePage({
   name: 'members',
-  Model: S.String,
-  ClientMessage: Message,
-  flags: ({ cookies, headers, url }) =>
+  component: Member,
+  props: ({ cookies, headers, url }) =>
     cookies['user'] === undefined
       ? Effect.fail(new PageRedirect({ location: `/login?next=${encodeURIComponent(url.pathname)}` }))
-      : Effect.succeed(`${cookies['user']} on ${headers['user-agent'] ?? 'no agent'}`),
-  init: model => ({ model }),
-  update: model => ({ model }),
-  view: (model, h) => ({
-    title: model,
-    body: h.button([h.OnClick(Message.ClickedIncrement())], [model]),
-  }),
-}
+      : Effect.succeed({ label: `${cookies['user']} on ${headers['user-agent'] ?? 'no agent'}` }),
+})
 
 const signedIn: Options = {
   principal: ({ cookies }) => Effect.succeed(cookies['user']),
@@ -77,7 +76,10 @@ describe('authentication', () => {
     return openPage(server.handler, '/', `${anonymous.cookie}; user=${user}`)
   }
 
-  it('gives Flags the cookies and headers, and redirects from them', async () => {
+  const click = (page: Parameters<typeof postBatch>[1] & { html: string }, i: number) =>
+    postBatch(server.handler, page, i, [{ n: nodeOf(page.html, /id="member"/), e: 'click', p: payloads.click }])
+
+  it('gives props the cookies and headers, and redirects from them', async () => {
     const anonymous = await get(server.handler, '/')
     assert.strictEqual(anonymous.status, 303)
     assert.strictEqual(anonymous.headers.get('location'), '/login?next=%2F')
@@ -91,16 +93,17 @@ describe('authentication', () => {
 
   it('binds a session to its principal; another one closes it and reloads the page', async () => {
     const page = await signIn('ada')
-    assert.strictEqual((await postEvent(server.handler, page, increment(1))).status, 204)
+    assert.strictEqual((await click(page, 1)).status, 204)
 
-    // Signed out in another tab: the next event reloads the page instead.
+    // Signed out in another tab: the next event reloads the page instead
+    // (an answer without `load`).
     const signedOut = { ...page, cookie: page.cookie.replace(/; user=ada$/, '') }
-    const response = await postEvent(server.handler, signedOut, increment(2))
+    const response = await click(signedOut, 2)
     assert.strictEqual(response.status, 200)
-    assert.strictEqual(response.headers.get('content-type'), 'text/event-stream')
-    assert.isUndefined(decodeNavigation(await response.text()))
+    assert.include(response.headers.get('content-type') ?? '', 'application/json')
+    assert.deepStrictEqual(await response.json(), {})
     // The session is gone, for the old principal too.
-    assert.strictEqual((await postEvent(server.handler, page, increment(2))).status, 410)
+    assert.strictEqual((await click(page, 2)).status, 410)
   })
 
   it('reloads a stream opened for another principal', async () => {
@@ -130,13 +133,16 @@ describe('authentication', () => {
 
   it('keeps the principal in the snapshot', async () => {
     const page = await signIn('ada')
-    await postEvent(server.handler, page, increment(1))
+    await click(page, 1)
     await waitForSnapshot(store, page)
     const restarted = serve(members, signedIn, store)
     try {
       const asBob = { ...page, cookie: page.cookie.replace('user=ada', 'user=bob') }
-      const response = await postEvent(restarted.handler, asBob, increment(2))
-      assert.isUndefined(decodeNavigation(await response.text()))
+      const response = await postBatch(restarted.handler, asBob, 2, [
+        { n: nodeOf(page.html, /id="member"/), e: 'click', p: payloads.click },
+      ])
+      assert.strictEqual(response.status, 200)
+      assert.deepStrictEqual(await response.json(), {})
     } finally {
       await restarted.dispose()
     }
@@ -147,7 +153,7 @@ describe('authentication', () => {
 
 describe('page caching', () => {
   it('keeps a live page out of the HTTP cache, so history never replays its session', async () => {
-    const server = serve({ ...Greeter.program, name: 'caching' }, {})
+    const server = serve(named('caching'), {})
     try {
       const response = await get(server.handler, '/')
       assert.strictEqual(response.headers.get('cache-control'), 'no-store')
@@ -161,7 +167,7 @@ describe('page caching', () => {
 
 describe('content security policy', () => {
   const policyOf = async (options: Options) => {
-    const server = serve({ ...Greeter.program, name: 'csp' }, options)
+    const server = serve(named('csp'), options)
     try {
       const response = await get(server.handler, '/')
       return { headers: response.headers, html: await response.text() }
@@ -172,7 +178,7 @@ describe('content security policy', () => {
 
   it('sends a nonce-based policy that covers every script and style hyper-effect emits', async () => {
     const { headers, html } = await policyOf({
-      scripts: ['/assets/islands.js'],
+      scripts: ['/assets/extra.js'],
       contentSecurityPolicy: { directives: { 'connect-src': ['https://tiles.example.com'] } },
     })
     const policy = headers.get('content-security-policy') ?? ''
@@ -185,7 +191,8 @@ describe('content security policy', () => {
     assert.strictEqual(directive('connect-src'), "connect-src 'self' https://tiles.example.com")
     assert.include(policy, "frame-ancestors 'none'")
     assert.include(policy, "base-uri 'none'")
-    // Every script and style element carries this response's nonce.
+    // Every script and style element carries this response's nonce: the
+    // style, Datastar, the client bundle and the extra script.
     const tags = [...html.matchAll(/<(script|style)\b[^>]*>/g)].map(match => match[0])
     assert.lengthOf(tags, 4)
     for (const tag of tags) assert.include(tag, `nonce="${nonce}"`)
@@ -211,7 +218,7 @@ describe('content security policy', () => {
   })
 
   it('serves the bundled Datastar from the app origin, matching its integrity hash', async () => {
-    const server = serve({ ...Greeter.program, name: 'datastar' })
+    const server = serve(named('datastar'))
     try {
       const plain = await get(server.handler, DATASTAR_PATH)
       assert.strictEqual(plain.status, 200)
@@ -231,16 +238,22 @@ describe('content security policy', () => {
     }
   })
 
-  it('serves the bundled Datastar once for several page layers', async () => {
+  it('serves the bundled Datastar and the client bundle once for several page layers', async () => {
     const handler = HttpRouter.toWebHandler(
       Layer.mergeAll(
-        Hyper.layer({ ...Greeter.program, name: 'first' }, { path: '/a' }),
-        Hyper.layer({ ...Greeter.program, name: 'second' }, { path: '/b' }),
+        Hyper.layer(named('first'), { path: '/a' }),
+        Hyper.layer(named('second'), { path: '/b' }),
       ).pipe(Layer.provide(HttpServer.layerServices), Layer.provide(Layer.succeedContext(makeStore()))),
     )
     try {
       assert.strictEqual((await get(handler.handler, DATASTAR_PATH)).status, 200)
-      assert.strictEqual((await get(handler.handler, '/b')).status, 200)
+      const page = await get(handler.handler, '/b')
+      assert.strictEqual(page.status, 200)
+      const client = (await page.text()).match(/src="(\/_hyper\/client\/[^"]+)"/)?.[1]
+      assert.isDefined(client)
+      const bundle = await get(handler.handler, client!)
+      assert.strictEqual(bundle.status, 200)
+      assert.include(bundle.headers.get('cache-control') ?? '', 'immutable')
     } finally {
       await handler.dispose()
     }
@@ -256,10 +269,7 @@ describe('content security policy', () => {
 
 describe('page limits per client', () => {
   const limited = (trustProxy: number) =>
-    serve(
-      { ...Greeter.program, name: `pages-${trustProxy}` },
-      { trustProxy, limits: { pagesPerSecond: 0.001, pageBurst: 3 } },
-    )
+    serve(named(`pages-${trustProxy}`), { trustProxy, limits: { pagesPerSecond: 0.001, pageBurst: 3 } })
 
   const statuses = (handler: Handler, count: number, forwardedFor: string) =>
     Promise.all(
@@ -296,7 +306,7 @@ describe('page limits per client', () => {
 
   it('counts sessions recreated from a URL, and keeps them within the visitor cap', async () => {
     const name = 'recreate'
-    const server = serve({ ...Greeter.program, name }, { limits: { sessionsPerVisitor: 2 } })
+    const server = serve(named(name), { limits: { sessionsPerVisitor: 2 } })
     try {
       const page = await openPage(server.handler)
       for (let index = 0; index < 5; index += 1) {
@@ -314,27 +324,27 @@ describe('page limits per client', () => {
 
 describe('snapshots', () => {
   const name = 'sealed'
-  const program = { ...Greeter.program, name }
+  const sealedPage = named(name)
   const store = makeStore()
   const raw = Context.get(store, KeyValueStore.KeyValueStore)
   const read = (id: string) => Effect.runPromise(raw.get(`hyper/${name}/${id}`))
   const write = (id: string, value: string) => Effect.runPromise(raw.set(`hyper/${name}/${id}`, value))
 
-  const restoresWith = async (options: Options, page: Parameters<typeof postEvent>[1]) => {
-    const restarted = serve(program, options, store)
+  const restoresWith = async (options: Options, page: Parameters<typeof postEvent>[1] & { html: string }) => {
+    const restarted = serve(sealedPage, options, store)
     try {
-      return (await postEvent(restarted.handler, page, increment(2))).status
+      return (await postEvent(restarted.handler, page, increment(page.html, 2))).status
     } finally {
       await restarted.dispose()
     }
   }
 
   it('are sealed, bound to their session, rotatable, and expire', async () => {
-    const server = serve(program, { snapshotSecret: 'first secret' }, store)
+    const server = serve(sealedPage, { snapshotSecret: 'first secret' }, store)
     try {
       const page = await openPage(server.handler)
       const other = await openPage(server.handler, '/', page.cookie)
-      await postEvent(server.handler, page, increment(1))
+      await postEvent(server.handler, page, increment(page.html, 1))
       await waitForSnapshot(store, page)
       // The other page's own snapshot must not land after the swap below.
       await waitForSnapshot(store, other)
@@ -371,17 +381,16 @@ describe('snapshots', () => {
   })
 
   it('never accept a plain snapshot once a secret is set', async () => {
-    const plainName = 'downgrade'
-    const plainProgram = { ...Greeter.program, name: plainName }
+    const plainPage = named('downgrade')
     const plainStore = makeStore()
-    const server = serve(plainProgram, {}, plainStore)
+    const server = serve(plainPage, {}, plainStore)
     try {
       const page = await openPage(server.handler)
-      await postEvent(server.handler, page, increment(1))
+      await postEvent(server.handler, page, increment(page.html, 1))
       await waitForSnapshot(plainStore, page)
-      const restarted = serve(plainProgram, { snapshotSecret: 'secret' }, plainStore)
+      const restarted = serve(plainPage, { snapshotSecret: 'secret' }, plainStore)
       try {
-        assert.strictEqual((await postEvent(restarted.handler, page, increment(2))).status, 410)
+        assert.strictEqual((await postEvent(restarted.handler, page, increment(page.html, 2))).status, 410)
       } finally {
         await restarted.dispose()
       }
@@ -394,28 +403,28 @@ describe('snapshots', () => {
 // PROXIES
 
 describe('origin checks behind proxies', () => {
-  const server = serve({ ...Greeter.program, name: 'proxied' }, { trustProxy: 1 })
-  const direct = serve({ ...Greeter.program, name: 'direct' })
+  const server = serve(named('proxied'), { trustProxy: 1 })
+  const direct = serve(named('direct'))
   afterAll(() => Promise.all([server.dispose(), direct.dispose()]))
 
   const fromBrowser = { origin: 'https://app.example', 'x-forwarded-host': 'app.example' }
 
   it('compares the Origin with the host the proxy received', async () => {
     const page = await openPage(server.handler)
-    assert.strictEqual((await postEvent(server.handler, page, increment(1), fromBrowser)).status, 204)
+    assert.strictEqual((await postEvent(server.handler, page, increment(page.html, 1), fromBrowser)).status, 204)
     const crossSite = { ...fromBrowser, origin: 'https://evil.example' }
-    assert.strictEqual((await postEvent(server.handler, page, increment(2), crossSite)).status, 403)
+    assert.strictEqual((await postEvent(server.handler, page, increment(page.html, 2), crossSite)).status, 403)
   })
 
   it('ignores X-Forwarded-Host without trusted proxies', async () => {
     const page = await openPage(direct.handler)
-    assert.strictEqual((await postEvent(direct.handler, page, increment(1), fromBrowser)).status, 403)
+    assert.strictEqual((await postEvent(direct.handler, page, increment(page.html, 1), fromBrowser)).status, 403)
   })
 
   it('refuses requests the browser marks cross-site', async () => {
     const page = await openPage(direct.handler)
     const headers = { 'sec-fetch-site': 'cross-site' }
-    assert.strictEqual((await postEvent(direct.handler, page, increment(1), headers)).status, 403)
+    assert.strictEqual((await postEvent(direct.handler, page, increment(page.html, 1), headers)).status, 403)
     assert.strictEqual((await openStream(direct.handler, page, headers)).status, 403)
   })
 })

@@ -12,10 +12,11 @@ import * as Auth from '@/app/auth'
 import * as Images from '@/app/catalog/images'
 import * as Postgres from '@/app/catalog/postgres'
 import { Catalog } from '@/app/catalog/store'
+import * as Commands from '@/app/products/commands'
 import * as Edit from '@/app/products/edit'
 import * as List from '@/app/products/list'
 
-/* The catalog admin: one program per page, plain routes for sign-in, images
+/* The catalog admin: one Effect UI page per route, plain routes for sign-in, images
    and the stylesheet.
 
    With DATABASE_URL, products, images and session snapshots live in
@@ -57,8 +58,8 @@ const Stores: Layer.Layer<
 
 const Routes = Layer.mergeAll(
   experiments ? Hyper.metricsRoutes : Layer.empty,
-  Hyper.layer(List.program, { ...page, path: '/products' }),
-  Hyper.layer(Edit.program, { ...page, path: '/products/:id' }),
+  Hyper.layer(List.page, { ...page, path: '/products' }),
+  Hyper.layer(Edit.page, { ...page, path: '/products/:id' }),
   Auth.routes,
   Images.routes,
   HttpRouter.add('GET', '/', HttpServerResponse.redirect('/products', { status: 302 })),
@@ -70,6 +71,7 @@ const Routes = Layer.mergeAll(
 )
 
 HttpRouter.serve(Routes).pipe(
+  Layer.provide(Commands.layer),
   Layer.provide(Stores),
   Layer.provide(NodeServices.layer),
   Layer.provide(NodeHttpServer.layer(createServer, { port })),

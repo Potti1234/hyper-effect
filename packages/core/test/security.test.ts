@@ -1,55 +1,52 @@
 import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect, Schema as S } from 'effect'
-import type { HtmlBuilder } from 'foldkit/html'
-import { defineMessageUnion } from 'foldkit/message'
+import { Head, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 import { type DefaultTreeAdapterMap, parseFragment } from 'parse5'
 
 import * as Metrics from '../src/metrics'
-import type { Program } from '../src/program'
-import { renderModel } from '../src/session'
-import { makeStore, openPage, openStream, postEvent, serve, token, waitForSnapshot } from '../src/testing'
+import { page as makePage } from '../src/page'
+import { makeStore, openPage, openStream, payloads, postEvent, serve, waitForSnapshot } from '../src/testing'
 
-import * as Greeter from './fixtures/greeter'
+import { increment, named } from './fixtures/greeter'
 
 /* Experiment 2: every attack here must be refused. */
 
-const secured: typeof Greeter.program = { ...Greeter.program, name: 'secure' }
+const secured = named('secure')
 const store = makeStore()
 const server = serve(secured, { limits: { sessionsPerVisitor: 4 } }, store)
 afterAll(() => server.dispose())
-
-const increment = (q: number) => ({ m: token({ _tag: 'ClickedIncrement' }), q })
 
 describe('session ownership', () => {
   it('refuses events and streams from another browser', async () => {
     const victim = await openPage(server.handler)
     const attacker = await openPage(server.handler)
     const forged = { ...victim, cookie: attacker.cookie }
-    assert.strictEqual((await postEvent(server.handler, forged, increment(1))).status, 403)
+    assert.strictEqual((await postEvent(server.handler, forged, increment(victim.html, 1))).status, 403)
     assert.strictEqual((await openStream(server.handler, forged)).status, 403)
     // The owner is unaffected.
-    assert.strictEqual((await postEvent(server.handler, victim, increment(1))).status, 204)
+    assert.strictEqual((await postEvent(server.handler, victim, increment(victim.html, 1))).status, 204)
   })
 
   it('refuses session requests without the visitor cookie', async () => {
     const page = await openPage(server.handler)
     const anonymous = { ...page, cookie: '' }
-    assert.strictEqual((await postEvent(server.handler, anonymous, increment(1))).status, 403)
+    assert.strictEqual((await postEvent(server.handler, anonymous, increment(page.html, 1))).status, 403)
     assert.strictEqual((await openStream(server.handler, anonymous)).status, 403)
   })
 
   it("never restores another visitor's snapshot", async () => {
     const victim = await openPage(server.handler)
-    await postEvent(server.handler, victim, increment(1))
+    await postEvent(server.handler, victim, increment(victim.html, 1))
     await waitForSnapshot(store, victim)
     const restarted = serve(secured, {}, store)
     try {
       const attacker = await openPage(restarted.handler)
       const forged = { ...victim, cookie: attacker.cookie }
-      assert.strictEqual((await postEvent(restarted.handler, forged, increment(2))).status, 410)
+      assert.strictEqual((await postEvent(restarted.handler, forged, increment(victim.html, 2))).status, 410)
       assert.strictEqual((await openStream(restarted.handler, forged)).status, 403)
       // The victim still gets their session back.
-      assert.strictEqual((await postEvent(restarted.handler, victim, increment(2))).status, 204)
+      assert.strictEqual((await postEvent(restarted.handler, victim, increment(victim.html, 2))).status, 204)
     } finally {
       await restarted.dispose()
     }
@@ -59,7 +56,7 @@ describe('session ownership', () => {
 describe('cross-site requests', () => {
   it('refuses posts from another origin', async () => {
     const page = await openPage(server.handler)
-    const response = await postEvent(server.handler, page, increment(1), {
+    const response = await postEvent(server.handler, page, increment(page.html, 1), {
       origin: 'https://evil.example',
     })
     assert.strictEqual(response.status, 403)
@@ -68,7 +65,7 @@ describe('cross-site requests', () => {
   it('refuses requests Datastar did not send', async () => {
     const page = await openPage(server.handler)
     assert.strictEqual(
-      (await postEvent(server.handler, page, increment(1), { 'datastar-request': 'false' })).status,
+      (await postEvent(server.handler, page, increment(page.html, 1), { 'datastar-request': 'false' })).status,
       403,
     )
     assert.strictEqual(
@@ -79,22 +76,22 @@ describe('cross-site requests', () => {
 })
 
 describe('resource limits', () => {
-  it('refuses oversized bodies and too many pending inputs', async () => {
+  it('refuses oversized bodies and batches with too many events', async () => {
     const page = await openPage(server.handler)
-    const huge = JSON.stringify({ ...increment(1), padding: 'x'.repeat(64 * 1024) })
+    const huge = JSON.stringify({ ...increment(page.html, 1), padding: 'x'.repeat(64 * 1024) })
     const oversized = await postEvent(server.handler, page, huge, {
       'content-length': String(huge.length),
     })
     assert.include([400, 413], oversized.status)
-    const manyInputs = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`a.${i}`, 'x']))
-    const flooded = await postEvent(server.handler, page, { ...increment(1), p: manyInputs })
-    assert.strictEqual(flooded.status, 400)
+    const event = increment(page.html, 1).b[0]
+    const flooded = await postEvent(server.handler, page, { i: 1, b: Array.from({ length: 65 }, () => event) })
+    assert.strictEqual(flooded.status, 413)
   })
 
   it('rate-limits an event flood per session', async () => {
     const page = await openPage(server.handler)
     const statuses = await Promise.all(
-      Array.from({ length: 100 }, (_, i) => postEvent(server.handler, page, increment(i + 1))),
+      Array.from({ length: 100 }, (_, i) => postEvent(server.handler, page, increment(page.html, i + 1))),
     ).then(responses => responses.map(response => response.status))
     assert.isAbove(statuses.filter(status => status === 429).length, 0)
     assert.isAbove(statuses.filter(status => status === 204).length, 0)
@@ -105,7 +102,7 @@ describe('resource limits', () => {
     for (const sessionId of ['..', '..%2F..%2Fsecrets', 'not-a-uuid', 'x'.repeat(300)]) {
       // 400 from the id check, or 404 when URL normalization already routes
       // it elsewhere: either way it never reaches a lookup.
-      const response = await postEvent(server.handler, { ...page, sessionId }, increment(1))
+      const response = await postEvent(server.handler, { ...page, sessionId }, increment(page.html, 1))
       assert.include([400, 404], response.status, sessionId)
       const stream = await openStream(server.handler, { ...page, sessionId })
       assert.include([400, 404], stream.status, sessionId)
@@ -120,70 +117,76 @@ describe('resource limits', () => {
     const counts = Metrics.snapshot().programs['secure']
     assert.isDefined(counts)
     // The first page was the oldest of this visitor and has been closed.
-    assert.strictEqual((await postEvent(server.handler, first, increment(1))).status, 410)
+    assert.strictEqual((await postEvent(server.handler, first, increment(first.html, 1))).status, 410)
   })
 })
 
 describe('markup injection', () => {
   const hostile = `"><script>alert(1)</script><img src=x onerror=alert(2)> $evil @post('/x') {{x}}`
 
-  const Message = defineMessageUnion({ ClickedLabel: { label: S.String } })
-  type Message = typeof Message.Type
+  const Message = UiSchema.TaggedEnum({ ClickedLabel: { label: S.String } })
+  const Echo = Html.component({ name: 'Echo', model: S.String, message: Message }).make({
+    init: () => hostile,
+    update: { ClickedLabel: $ => $.model },
+    head: $ => [Head.title($.model)],
+    view: (h, model) =>
+      h.div
+        .attr('title', model)
+        .attr('data-label', model)
+        .children(
+          h.p.children(model),
+          h.button.on('click', Message.ClickedLabel({ label: model })).children(model),
+          h.input
+            .attr('id', 'field')
+            .value(model)
+            .on('input', ({ value }) => Message.ClickedLabel({ label: value })),
+        ),
+  })
+  const echo = serve(makePage({ name: 'echo', component: Echo, props: () => Effect.succeed({}) }))
+  afterAll(() => echo.dispose())
 
-  const echo: Program<string, Message, Message> = {
-    name: 'echo',
-    Model: S.String,
-    ClientMessage: Message,
-    flags: () => Effect.void,
-    init: () => ({ model: hostile }),
-    update: model => ({ model }),
-    view: (model, h: HtmlBuilder<Message>) => ({
-      title: model,
-      body: h.div(
-        [h.Title(model), h.DataAttribute('label', model)],
-        [
-          h.p([], [model]),
-          h.button([h.OnClick(Message.ClickedLabel({ label: model }))], [model]),
-          h.input([h.Id('field'), h.Value(model), h.OnInput(label => Message.ClickedLabel({ label }))]),
-        ],
-      ),
-    }),
-  }
-
-  it('escapes user content everywhere and keeps it out of Datastar expressions', () =>
-    Effect.gen(function* () {
-      const binder = {
-        endpoint: '/x',
-        bindMessage: (message: Message) => `m: '${token(S.encodeUnknownSync(Message)(message))}'`,
-        registerHandler: () => 'a.0',
-        registerInput: () => {},
-      }
-      for (const validate of [true, false]) {
-        const { html } = yield* renderModel(echo, hostile, binder, { validate })
-        // Parse the output the way a browser would: the hostile text must
-        // only ever be text or an attribute value.
-        const elements: Array<string> = []
-        const handlers: Array<string> = []
-        const walk = (node: DefaultTreeAdapterMap['node']) => {
-          if ('tagName' in node) {
-            elements.push(node.tagName)
-            for (const { name } of node.attrs) if (name.startsWith('on')) handlers.push(name)
-          }
-          if ('childNodes' in node) node.childNodes.forEach(walk)
-        }
-        walk(parseFragment(html))
-        assert.notInclude(elements, 'script')
-        assert.notInclude(elements, 'img')
-        assert.deepStrictEqual(handlers, [])
-        // Every Datastar expression is built from tokens, ids and constants only.
-        const expressions = [...html.matchAll(/data-on:[^=]+="([^"]*)"/g)].map(match => match[1] ?? '')
-        assert.isNotEmpty(expressions)
-        for (const expression of expressions) {
-          assert.notInclude(expression, 'evil')
-          assert.notInclude(expression, 'alert')
+  it('escapes user content everywhere and keeps it out of what the client acts on', async () => {
+    const page = await openPage(echo.handler)
+    // Parse the output the way a browser would: the hostile text must only
+    // ever be text or an attribute value.
+    const elements: Array<string> = []
+    const handlers: Array<string> = []
+    const attributes: Array<Readonly<{ name: string; value: string }>> = []
+    const walk = (node: DefaultTreeAdapterMap['node']) => {
+      if ('tagName' in node) {
+        elements.push(node.tagName)
+        for (const attribute of node.attrs) {
+          attributes.push(attribute)
+          if (attribute.name.startsWith('on')) handlers.push(attribute.name)
         }
       }
-    }).pipe(Effect.runPromise))
+      if ('childNodes' in node) node.childNodes.forEach(walk)
+    }
+    const body = page.html.slice(page.html.indexOf('<body>'))
+    walk(parseFragment(body))
+    assert.notInclude(elements, 'img')
+    // The page's own scripts are in the head.
+    assert.notInclude(elements, 'script')
+    assert.deepStrictEqual(handlers, [])
+    assert.include(page.html, '<title id="hyper-title">"&gt;&lt;script&gt;alert(1)&lt;/script&gt;')
+    // No Datastar expressions at all; what the client reads (events, their
+    // options, listeners) holds nothing of the content.
+    assert.notMatch(page.html, /data-on[:-]/)
+    const read = attributes.filter(({ name }) => ['data-eui-on', 'data-eui-listen', 'data-eui-n'].includes(name))
+    assert.isNotEmpty(read)
+    for (const { value } of read) {
+      assert.notInclude(value, 'evil')
+      assert.notInclude(value, 'alert')
+    }
+    // The input's value is data for the client, as JSON.
+    const props = attributes.find(({ name }) => name === 'data-eui-props')
+    assert.deepStrictEqual(JSON.parse(props?.value ?? '{}'), { value: hostile })
+    // And it still works.
+    const button = /<button data-eui-n="(\d+)"/.exec(page.html)?.[1]
+    assert.isDefined(button)
+    const posted = await postEvent(echo.handler, page, { i: 1, b: [{ n: Number(button), e: 'click', p: payloads.click }] })
+    assert.strictEqual(posted.status, 204)
+  })
 })
 
 describe('Datastar plugin collisions', () => {
@@ -196,25 +199,15 @@ describe('Datastar plugin collisions', () => {
     'match-media', 'on-raf', 'on-resize', 'persist', 'query-string', 'replace-url',
     'scroll-into-view', 'view-transition',
   ]
-  const EMITTED = new Set(['on', 'bind', 'preserve-attr', 'ignore-morph'])
+  const EMITTED = new Set(['preserve-attr', 'ignore-morph'])
 
-  it('rendered pages use no Datastar attribute hyper-effect did not emit', () =>
-    Effect.gen(function* () {
-      const binder = {
-        endpoint: '/x',
-        bindMessage: (message: unknown) => `m: '${token(message)}'`,
-        registerHandler: () => 'a.0',
-        registerInput: () => {},
-      }
-      const pages = [renderModel(Greeter.program, Greeter.program.init().model, binder as never)]
-      const collisions = new Set<string>()
-      for (const render of pages) {
-        const { html } = yield* render
-        for (const [, name] of html.matchAll(/\sdata-([a-z0-9-]+)[:=\s>_]/g)) {
-          const base = (name ?? '').replace(/__.*$/, '')
-          if (PLUGINS.includes(base) && !EMITTED.has(base)) collisions.add(base)
-        }
-      }
-      assert.deepStrictEqual([...collisions], [])
-    }).pipe(Effect.runPromise))
+  it('rendered pages use no Datastar attribute hyper-effect did not emit', async () => {
+    const page = await openPage(server.handler)
+    const collisions = new Set<string>()
+    for (const [, name] of page.html.matchAll(/\sdata-([a-z0-9-]+)[:=\s>_]/g)) {
+      const base = (name ?? '').replace(/__.*$/, '')
+      if (PLUGINS.includes(base) && !EMITTED.has(base)) collisions.add(base)
+    }
+    assert.deepStrictEqual([...collisions], [])
+  })
 })

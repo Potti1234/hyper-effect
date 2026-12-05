@@ -2,9 +2,9 @@ import { afterAll, assert, describe, it } from '@effect/vitest'
 import zlib from 'node:zlib'
 
 import { negotiate } from '../src/compression'
-import { openPage, openStream, postEvent, serve, token } from '../src/testing'
+import { openPage, openStream, postEvent, serve } from '../src/testing'
 
-import { program } from './fixtures/greeter'
+import { increment, named } from './fixtures/greeter'
 
 /* Compressed event streams (experiment 4): one compressor per stream, flushed
    after every patch. */
@@ -33,8 +33,8 @@ const decodeUntil = async (
 }
 
 describe('compressed streams', () => {
-  const server = serve({ ...program, name: 'compressed' }, { compression: true })
-  const plain = serve({ ...program, name: 'uncompressed' })
+  const server = serve(named('compressed'), { compression: true })
+  const plain = serve(named('uncompressed'))
   afterAll(() => Promise.all([server.dispose(), plain.dispose()]))
 
   it('negotiates gzip, honouring q=0', () => {
@@ -52,11 +52,11 @@ describe('compressed streams', () => {
     const reader = response.body!.getReader()
     const decoder = zlib.createGunzip()
     const sizes: Array<number> = []
-    const first = await decodeUntil(reader, decoder, '</title>', sizes)
+    const first = await decodeUntil(reader, decoder, 'data: title', sizes)
     assert.include(first, 'hyper-effect (0)')
     const firstBytes = sizes.reduce((sum, size) => sum + size, 0)
 
-    await postEvent(server.handler, page, { m: token({ _tag: 'ClickedIncrement' }), q: 1 })
+    await postEvent(server.handler, page, increment(page.html, 1))
     const before = sizes.length
     const second = await decodeUntil(reader, decoder, 'hyper-effect (1)', sizes)
     const secondBytes = sizes.slice(before).reduce((sum, size) => sum + size, 0)

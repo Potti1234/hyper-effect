@@ -1,15 +1,20 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Story } from 'foldkit/test'
+import { Effect, Layer } from 'effect'
+import { Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
+import { Story } from 'effect/ui/testing'
 
-import { openPage, openStream, postEvent, readUntil, serve, token } from '@hyper-effect/core/testing'
+import { LoadUrl, ReplaceUrl } from '@hyper-effect/core'
+import { nodeOf, openPage, openStream, payloads, postBatch, readUntil, serve } from '@hyper-effect/core/testing'
 
 import { USER_COOKIE_NAME, cookieValue } from '@/app/auth'
+import * as Commands from '@/app/commands'
 import { type Issue, emptyQuery, queryFromUrl, searchForQuery } from '@/app/domain'
 import * as Issues from '@/app/issues/page'
 import { SEED_MEMBERS, seed } from '@/app/seed'
 import * as Store from '@/app/store'
 
-/* The issue list: update as a pure function (Foldkit's Story, Commands
+/* The issue list: update driven by messages (Effect UI's Story, Commands
    resolved by hand), then the page over HTTP as a browser drives it. */
 
 const NOW = Date.UTC(2026, 9, 27, 12)
@@ -17,215 +22,202 @@ const seeded = seed(NOW)
 const ada = SEED_MEMBERS[0]!
 const issue = (identifier: string): Issue => seeded.issues.find(candidate => candidate.identifier === identifier)!
 
-const model = (overrides: Partial<Issues.Model> = {}): Issues.Model => ({
-  ...Issues.init({
-    me: ada,
-    scope: { _tag: 'Team', team: 'ENG' },
-    query: emptyQuery,
-    members: SEED_MEMBERS,
-    issues: seeded.issues,
-    isCreating: false,
-  }).model,
-  ...overrides,
-})
+const props: Issues.Props = {
+  me: ada,
+  scope: { _tag: 'Team', team: 'ENG' },
+  query: emptyQuery,
+  members: SEED_MEMBERS,
+  issues: seeded.issues,
+  isCreating: false,
+  url: '/team/ENG',
+}
 
-const { Command } = Story
+const { Message } = Issues
+const found = { found: true }
+const done = { _tag: 'Done' } as const
 
 describe('issues: update (Story)', () => {
-  it('validates and creates an issue, then confirms it', () => {
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
-      Story.message(Issues.Message.ClickedCreate({ status: 'in_progress' })),
-      Story.model(next => {
-        assert.strictEqual(next.draft?.status, 'in_progress')
-        assert.strictEqual(next.draft?.team, 'ENG')
-        assert.strictEqual(next.focus?.selector, '#draft-title')
-      }),
-      Story.message(Issues.Message.ChangedDraftTitle({ title: '   ' })),
-      Story.message(Issues.Message.SubmittedDraft()),
-      Story.model(next => assert.strictEqual(next.draft?.errors['title'], 'Give the issue a title.')),
-      Story.message(Issues.Message.ChangedDraftTitle({ title: '  Login loops on Safari ' })),
-      Story.message(Issues.Message.SubmittedDraft()),
-      Story.model(next => assert.isTrue(next.draft?.isSaving)),
-      Command.expectExact(Issues.CreateIssue({
-        input: { team: 'ENG', title: 'Login loops on Safari', description: '', status: 'in_progress', priority: 0, assigneeId: null, labelIds: [] },
-        actorId: 'ada',
-      })),
-      Command.resolve(Issues.CreateIssue, Issues.Message.SucceededCreate({ id: 'iss_new', identifier: 'ENG-27' })),
-      Story.model(next => {
-        assert.isNull(next.draft)
-        assert.strictEqual(next.selectedId, 'iss_new')
-        assert.strictEqual(next.toast?.text, 'Created ENG-27')
-      }),
-      Command.resolve(Issues.ExpireToast, Issues.Message.ExpiredToast({ seq: 3 })),
-      Story.model(next => assert.isNull(next.toast)),
-    )
-  })
+  it.effect('validates and creates an issue, then confirms it', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.send(Message.ClickedCreate({ status: 'in_progress' })).resolve(HtmlCommand.Focus, found)
+      assert.strictEqual(s.model.draft?.status, 'in_progress')
+      assert.strictEqual(s.model.draft?.team, 'ENG')
+      s.send(Message.ChangedDraftTitle({ title: '   ' })).send(Message.SubmittedDraft()).resolve(HtmlCommand.Focus, found)
+      assert.strictEqual(s.model.draft?.errors['title'], 'Give the issue a title.')
+      s.send(Message.ChangedDraftTitle({ title: '  Login loops on Safari ' }))
+        .send(Message.SubmittedDraft())
+        .expectExact(
+          Commands.CreateIssue.make({
+            input: { team: 'ENG', title: 'Login loops on Safari', description: '', status: 'in_progress', priority: 0, assigneeId: null, labelIds: [] },
+            actorId: 'ada',
+          }),
+        )
+      assert.isTrue(s.model.draft?.isSaving)
+      s.resolve(Commands.CreateIssue, { _tag: 'Created', id: 'iss_new', identifier: 'ENG-27' })
+      assert.isNull(s.model.draft)
+      assert.strictEqual(s.model.selectedId, 'iss_new')
+      assert.strictEqual(s.model.toast?.text, 'Created ENG-27')
+      s.expectExact(Commands.Expire.make({ seq: 1 })).resolve(Commands.Expire, 1)
+      assert.isNull(s.model.toast)
+    }).pipe(Effect.scoped),
+  )
 
-  it('ignores a second submit while saving (double clicks)', () => {
-    const start = model()
-    Story.story(
-      Issues.updateModel,
-      Story.given({ ...start, draft: { team: 'ENG', title: 'A', description: '', status: 'todo', priority: 0, assigneeId: null, labelIds: [], errors: {}, isSaving: true } }),
-      Story.message(Issues.Message.SubmittedDraft()),
-      Command.expectNone(),
-    )
-  })
+  it.effect('ignores a second submit while saving (double clicks)', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.given(model => ({
+        ...model,
+        draft: { team: 'ENG', title: 'A', description: '', status: 'todo', priority: 0, assigneeId: null, labelIds: [], errors: {}, isSaving: true },
+      }))
+        .send(Message.SubmittedDraft())
+        .expectNone()
+    }).pipe(Effect.scoped),
+  )
 
-  it('changes a status through the picker, from the keyboard', () => {
-    const target = issue('ENG-1') // In Progress
-    Story.story(
-      Issues.updateModel,
-      Story.given(model({ selectedId: target.id })),
-      Story.message(Issues.Message.PressedShortcut({ shortcut: 'status', targetId: '' })),
-      Story.model(next => {
-        assert.strictEqual(next.picker?.field, 'status')
-        // It starts on the current value, as Linear does: In Progress is the third status.
-        assert.strictEqual(next.picker?.active, 2)
-      }),
-      Story.message(Issues.Message.PressedPickerKey({ key: 'ArrowDown' })),
-      Command.resolve(Issues.ScrollIntoView, Issues.Message.CompletedBrowserAction()),
-      Story.message(Issues.Message.PressedPickerKey({ key: 'Enter' })),
-      Story.model(next => assert.isNull(next.picker)),
-      Command.expectExact(Issues.UpdateIssues({ changes: [{ id: target.id, patch: { status: 'in_review' } }], actorId: 'ada' })),
-      Command.resolve(Issues.UpdateIssues, Issues.Message.CompletedChange()),
-    )
-  })
+  it.effect('changes a status through the picker, from the keyboard', () =>
+    Effect.gen(function* () {
+      const target = issue('ENG-1') // In Progress
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.given(model => ({ ...model, selectedId: target.id }))
+        .send(Message.PressedShortcut({ shortcut: 'status' }))
+        .resolve(HtmlCommand.Focus, found)
+      assert.strictEqual(s.model.picker?.field, 'status')
+      // It starts on the current value, as Linear does: In Progress is the third status.
+      assert.strictEqual(s.model.picker?.active, 2)
+      s.send(Message.PressedPickerKey({ key: 'ArrowDown' }))
+        .resolve(HtmlCommand.ScrollIntoView, found)
+        .send(Message.PressedPickerKey({ key: 'Enter' }))
+        .expectExact(Commands.UpdateIssues.make({ changes: [{ id: target.id, patch: { status: 'in_review' } }], actorId: 'ada' }))
+        .resolve(Commands.UpdateIssues, done)
+      assert.isNull(s.model.picker)
+    }).pipe(Effect.scoped),
+  )
 
-  it('filters the picker by what is typed and picks with a number key', () => {
-    const target = issue('ENG-2')
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'priority', target: 'issues', issueId: target.id, anchor: '--a' })),
-      Story.message(Issues.Message.PressedPickerKey({ key: '4' })),
-      Command.expectExact(Issues.UpdateIssues({ changes: [{ id: target.id, patch: { priority: 4 } }], actorId: 'ada' })),
-      Command.resolve(Issues.UpdateIssues, Issues.Message.CompletedChange()),
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'assignee', target: 'issues', issueId: target.id, anchor: null })),
-      Story.message(Issues.Message.ChangedPickerQuery({ query: 'grace' })),
-      Story.message(Issues.Message.PressedPickerKey({ key: 'Enter' })),
-      Command.expectExact(Issues.UpdateIssues({ changes: [{ id: target.id, patch: { assigneeId: 'grace' } }], actorId: 'ada' })),
-      Command.resolve(Issues.UpdateIssues, Issues.Message.CompletedChange()),
-    )
-  })
+  it.effect('filters the picker by what is typed and picks with a number key', () =>
+    Effect.gen(function* () {
+      const target = issue('ENG-2')
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.send(Message.ClickedOpenPicker({ field: 'priority', target: 'issues', issueId: target.id, anchor: '--a' }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.PressedPickerKey({ key: '4' }))
+        .expectExact(Commands.UpdateIssues.make({ changes: [{ id: target.id, patch: { priority: 4 } }], actorId: 'ada' }))
+        .resolve(Commands.UpdateIssues, done)
+        .send(Message.ClickedOpenPicker({ field: 'assignee', target: 'issues', issueId: target.id, anchor: null }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.ChangedPickerQuery({ query: 'grace' }))
+        .send(Message.PressedPickerKey({ key: 'Enter' }))
+        .expectExact(Commands.UpdateIssues.make({ changes: [{ id: target.id, patch: { assigneeId: 'grace' } }], actorId: 'ada' }))
+        .resolve(Commands.UpdateIssues, done)
+    }).pipe(Effect.scoped),
+  )
 
-  it('keeps the label picker open and toggles labels', () => {
-    const target = issue('ENG-1') // has `bug`
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'labels', target: 'issues', issueId: target.id, anchor: null })),
-      Story.message(Issues.Message.ClickedPickerItem({ value: 'bug' })),
-      Story.model(next => assert.strictEqual(next.picker?.field, 'labels')),
-      Command.expectExact(Issues.UpdateIssues({ changes: [{ id: target.id, patch: { labelIds: [] } }], actorId: 'ada' })),
-      Command.resolve(Issues.UpdateIssues, Issues.Message.CompletedChange()),
-    )
-  })
+  it.effect('keeps the label picker open and toggles labels', () =>
+    Effect.gen(function* () {
+      const target = issue('ENG-1') // has `bug`
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.send(Message.ClickedOpenPicker({ field: 'labels', target: 'issues', issueId: target.id, anchor: null }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.ClickedPickerItem({ value: 'bug' }))
+        .expectExact(Commands.UpdateIssues.make({ changes: [{ id: target.id, patch: { labelIds: [] } }], actorId: 'ada' }))
+        .resolve(Commands.UpdateIssues, done)
+      assert.strictEqual(s.model.picker?.field, 'labels')
+    }).pipe(Effect.scoped),
+  )
 
-  it('refuses what the browser makes up', () => {
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
+  it.effect('refuses what the browser makes up', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
       // An issue that does not exist.
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'status', target: 'issues', issueId: 'nope', anchor: null })),
-      Story.model(next => assert.isNull(next.picker)),
+      s.send(Message.ClickedOpenPicker({ field: 'status', target: 'issues', issueId: 'nope', anchor: null })).expectNone()
+      assert.isTrue(s.model.picker === null)
       // A value the open picker does not offer.
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'assignee', target: 'issues', issueId: issue('ENG-3').id, anchor: null })),
-      Story.message(Issues.Message.ClickedPickerItem({ value: 'mallory' })),
-      Story.model(next => assert.strictEqual(next.picker?.field, 'assignee')),
+      s.send(Message.ClickedOpenPicker({ field: 'assignee', target: 'issues', issueId: issue('ENG-3').id, anchor: null }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.ClickedPickerItem({ value: 'mallory' }))
+      assert.strictEqual(s.model.picker?.field, 'assignee')
       // A picker item with no picker open.
-      Story.message(Issues.Message.ClickedClosePicker()),
-      Story.message(Issues.Message.ClickedPickerItem({ value: 'done' })),
-      Command.expectNone(),
-    )
-  })
+      s.send(Message.ClickedClosePicker()).send(Message.ClickedPickerItem({ value: 'done' })).expectNone()
+    }).pipe(Effect.scoped),
+  )
 
-  it('mirrors filters into the address bar', () => {
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
-      Story.message(Issues.Message.ClickedOpenPicker({ field: 'filter', target: 'filter', issueId: null, anchor: '--anchor-filter' })),
-      Story.message(Issues.Message.ClickedPickerItem({ value: 'status:todo' })),
-      Command.expectExact(Issues.ReplaceUrl({ url: '/team/ENG?status=todo' })),
-      Command.resolve(Issues.ReplaceUrl, Issues.Message.CompletedBrowserAction()),
-      Story.message(Issues.Message.ClickedPickerItem({ value: 'label:bug' })),
-      Command.resolve(Issues.ReplaceUrl({ url: '/team/ENG?status=todo&label=bug' }), Issues.Message.CompletedBrowserAction()),
-      Story.model(next => {
-        assert.deepStrictEqual(next.query.status, ['todo'])
-        assert.deepStrictEqual(next.query.label, ['bug'])
-        assert.isTrue(Issues.visibleIssues(next).every(item => item.status === 'todo' && item.labelIds.includes('bug')))
-      }),
-      Story.message(Issues.Message.ClickedClearFilters()),
-      Command.resolve(Issues.ReplaceUrl({ url: '/team/ENG' }), Issues.Message.CompletedBrowserAction()),
-    )
-  })
+  it.effect('mirrors filters into the address bar', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.send(Message.ClickedOpenPicker({ field: 'filter', target: 'filter', issueId: null, anchor: '--anchor-filter' }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.ClickedPickerItem({ value: 'status:todo' }))
+        .expectExact(ReplaceUrl.make({ url: '/team/ENG?status=todo' }))
+        .resolve(ReplaceUrl, Component.noop)
+        .send(Message.ClickedPickerItem({ value: 'label:bug' }))
+        .expectExact(ReplaceUrl.make({ url: '/team/ENG?status=todo&label=bug' }))
+        .resolve(ReplaceUrl, Component.noop)
+      assert.deepStrictEqual(s.model.query.status, ['todo'])
+      assert.deepStrictEqual(s.model.query.label, ['bug'])
+      assert.isTrue(Issues.visibleIssues(s.model).every(item => item.status === 'todo' && item.labelIds.includes('bug')))
+      s.send(Message.ClickedClearFilters())
+        .expectExact(ReplaceUrl.make({ url: '/team/ENG' }))
+        .resolve(ReplaceUrl, Component.noop)
+    }).pipe(Effect.scoped),
+  )
 
-  it('walks the list with j/k in screen order and opens with Enter', () => {
-    const start = model()
-    const order = Issues.navigationOrder(start)
-    const press = (shortcut: 'down' | 'up' | 'open') => Issues.Message.PressedShortcut({ shortcut, targetId: '' })
-    Story.story(
-      Issues.updateModel,
-      Story.given(start),
-      Story.message(press('down')),
-      Command.resolve(Issues.ScrollIntoView({ selector: `#row-${order[0]!.identifier}` }), Issues.Message.CompletedBrowserAction()),
-      Story.message(press('down')),
-      Command.resolve(Issues.ScrollIntoView, Issues.Message.CompletedBrowserAction()),
-      Story.model(next => assert.strictEqual(next.selectedId, order[1]!.id)),
-      Story.message(press('up')),
-      Command.resolve(Issues.ScrollIntoView, Issues.Message.CompletedBrowserAction()),
-      Story.message(press('open')),
-      Command.expectExact(Issues.LoadUrl({ url: `/issue/${order[0]!.identifier}` })),
-      Command.resolve(Issues.LoadUrl, Issues.Message.CompletedBrowserAction()),
-    )
-    // Started work comes first, as in Linear.
-    assert.strictEqual(order[0]!.status, 'in_review')
-  })
+  it.effect('walks the list with j/k in screen order and opens with Enter', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      const order = Issues.navigationOrder(s.model)
+      const press = (shortcut: 'down' | 'up' | 'open') => Message.PressedShortcut({ shortcut })
+      s.send(press('down'))
+        .resolve(HtmlCommand.ScrollIntoView, found)
+        .send(press('down'))
+        .resolve(HtmlCommand.ScrollIntoView, found)
+      assert.strictEqual(s.model.selectedId, order[1]!.id)
+      s.send(press('up'))
+        .resolve(HtmlCommand.ScrollIntoView, found)
+        .send(press('open'))
+        .expectExact(LoadUrl.make({ url: `/issue/${order[0]!.identifier}` }))
+        .resolve(LoadUrl, Component.noop)
+      // Started work comes first, as in Linear.
+      assert.strictEqual(order[0]!.status, 'in_review')
+    }).pipe(Effect.scoped),
+  )
 
-  it('takes the row the page already moved the selection to', () => {
-    const start = model()
-    const order = Issues.navigationOrder(start)
-    Story.story(
-      Issues.updateModel,
-      Story.given(start),
-      // A local effect moved data-selected; no ScrollIntoView, the page scrolled.
-      Story.message(Issues.Message.MovedSelection({ elementId: `row-${order[2]!.identifier}` })),
-      Story.model(next => assert.strictEqual(next.selectedId, order[2]!.id)),
-      Story.message(Issues.Message.MovedSelection({ elementId: 'row-GONE-1' })),
-      Story.model(next => assert.strictEqual(next.selectedId, order[2]!.id)),
-    )
-  })
+  it.effect('takes the row the page already moved the selection to', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      const order = Issues.navigationOrder(s.model)
+      // The list's Mount moved data-selected; no ScrollIntoView, the page scrolled.
+      s.send(Message.MovedSelection({ elementId: `row-${order[2]!.identifier}` })).expectNone()
+      assert.strictEqual(s.model.selectedId, order[2]!.id)
+      s.send(Message.MovedSelection({ elementId: 'row-GONE-1' }))
+      assert.strictEqual(s.model.selectedId, order[2]!.id)
+    }).pipe(Effect.scoped),
+  )
 
-  it('moves to another scope within the session', () => {
-    Story.story(
-      Issues.updateModel,
-      Story.given({ ...model(), selectedId: model().issues[0]!.id }),
-      Story.message(
-        Issues.Message.ChangedUrl({ scope: { _tag: 'Mine' }, query: queryFromUrl(new URL('http://localhost/my-issues?q=crash')) }),
-      ),
-      Story.model(next => {
-        assert.deepStrictEqual(next.scope, { _tag: 'Mine' })
-        assert.strictEqual(next.query.search, 'crash')
-        assert.isNull(next.selectedId)
-      }),
-    )
-  })
+  it.effect('moves to another scope within the session', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.given(model => ({ ...model, selectedId: model.issues[0]!.id })).send(
+        Message.ChangedUrl({ scope: { _tag: 'Mine' }, query: queryFromUrl(new URL('http://localhost/my-issues?q=crash')) }),
+      )
+      assert.deepStrictEqual(s.model.scope, { _tag: 'Mine' })
+      assert.strictEqual(s.model.query.search, 'crash')
+      assert.isNull(s.model.selectedId)
+    }).pipe(Effect.scoped),
+  )
 
-  it('runs palette commands', () => {
-    Story.story(
-      Issues.updateModel,
-      Story.given(model()),
-      Story.message(Issues.Message.PressedShortcut({ shortcut: 'palette', targetId: '' })),
-      Story.message(Issues.Message.ChangedPickerQuery({ query: 'board' })),
-      Story.message(Issues.Message.PressedPickerKey({ key: 'Enter' })),
-      Story.model(next => {
-        assert.strictEqual(next.query.layout, 'board')
-        assert.isNull(next.picker)
-      }),
-      Command.resolve(Issues.ReplaceUrl({ url: '/team/ENG?view=board' }), Issues.Message.CompletedBrowserAction()),
-    )
-  })
+  it.effect('runs palette commands', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Issues.IssueList, props)
+      s.send(Message.PressedShortcut({ shortcut: 'palette' }))
+        .resolve(HtmlCommand.Focus, found)
+        .send(Message.ChangedPickerQuery({ query: 'board' }))
+        .send(Message.PressedPickerKey({ key: 'Enter' }))
+        .expectExact(ReplaceUrl.make({ url: '/team/ENG?view=board' }))
+        .resolve(ReplaceUrl, Component.noop)
+      assert.strictEqual(s.model.query.layout, 'board')
+      assert.isNull(s.model.picker)
+    }).pipe(Effect.scoped),
+  )
 })
 
 describe('domain: the query in the URL', () => {
@@ -240,7 +232,8 @@ describe('domain: the query in the URL', () => {
 
 describe('issues: the page over HTTP', () => {
   const cookie = `${USER_COOKIE_NAME}=${cookieValue('Ada')}`
-  const served = () => serve(Issues.program, { path: '/team/:team', paths: Issues.paths }, undefined, Store.layer)
+  const services = Commands.layer.pipe(Layer.provideMerge(Store.layer))
+  const served = () => serve(Issues.page, { path: '/team/:team', paths: Issues.paths }, undefined, services)
 
   it('sends a signed-out visitor to sign in, and answers 404 for an unknown team', async () => {
     const server = served()
@@ -270,18 +263,21 @@ describe('issues: the page over HTTP', () => {
     }
   })
 
-  it('changes a status through posted events and streams the moved row', async () => {
+  it('changes a status through clicks and streams the moved row', async () => {
     const server = served()
     try {
       const page = await openPage(server.handler, '/team/ENG', cookie)
-      const open = { _tag: 'ClickedOpenPicker', field: 'status', target: 'issues', issueId: 'iss_1', anchor: null }
-      assert.strictEqual((await postEvent(server.handler, page, { m: token(open), q: 1 })).status, 204)
-      assert.strictEqual((await postEvent(server.handler, page, { m: token({ _tag: 'ClickedPickerItem', value: 'done' }), q: 2 })).status, 204)
-      // The stream sends the morph; a second page shows the change in the store.
+      // The status button of ENG-1's row, then the picker's Done.
+      const statusButton = nodeOf(page.html, /--anchor-status-ENG-1[;"]/)
+      assert.strictEqual((await postBatch(server.handler, page, 1, [{ n: statusButton, e: 'click', p: payloads.click }])).status, 204)
+      const opened = await readUntil(await openStream(server.handler, page), 'data-value="done"')
+      const doneItem = nodeOf(opened, /data-value="done"/)
+      assert.strictEqual((await postBatch(server.handler, page, 2, [{ n: doneItem, e: 'click', p: payloads.click }])).status, 204)
       await readUntil(await openStream(server.handler, page), 'Status: Done')
+      // A second page shows the change in the store.
       const other = await openPage(server.handler, '/team/ENG', `${USER_COOKIE_NAME}=${cookieValue('Grace')}`)
-      const done = other.html.slice(other.html.indexOf('id="group-done"'), other.html.indexOf('id="group-canceled"'))
-      assert.include(done, 'id="row-ENG-1"')
+      const doneGroup = other.html.slice(other.html.indexOf('id="group-done"'), other.html.indexOf('id="group-canceled"'))
+      assert.include(doneGroup, 'id="row-ENG-1"')
     } finally {
       await server.dispose()
     }
@@ -291,10 +287,11 @@ describe('issues: the page over HTTP', () => {
     const server = served()
     try {
       const page = await openPage(server.handler, '/team/ENG?new=1', cookie)
-      const handler = page.html.match(/id="draft-title"[^>]*data-hyper-input="([^"]+)"/)?.[1] ?? page.html.match(/data-hyper-input="([^"]+)"[^>]*id="draft-title"/)?.[1]
-      assert.isDefined(handler)
-      assert.strictEqual((await postEvent(server.handler, page, { h: handler, v: 'Webhooks drop events under load', q: 1 })).status, 204)
-      assert.strictEqual((await postEvent(server.handler, page, { m: token({ _tag: 'SubmittedDraft' }), q: 2 })).status, 204)
+      const posted = await postBatch(server.handler, page, 1, [
+        { n: nodeOf(page.html, /id="draft-title"/), e: 'input', p: payloads.input('Webhooks drop events under load') },
+        { n: nodeOf(page.html, /id="new-issue-dialog"/), e: 'submit', p: payloads.submit() },
+      ])
+      assert.strictEqual(posted.status, 204)
       const stream = await readUntil(await openStream(server.handler, page), 'Created ENG-27')
       assert.include(stream, 'Webhooks drop events under load')
     } finally {
@@ -302,15 +299,17 @@ describe('issues: the page over HTTP', () => {
     }
   })
 
-  it('refuses a Message that is not a ClientMessage', async () => {
+  it('ignores an event the element does not handle and keeps working', async () => {
     const server = served()
     try {
       const page = await openPage(server.handler, '/team/ENG', cookie)
-      // A Command result posted as if it were a click is dropped, not applied.
-      await postEvent(server.handler, page, { m: token({ _tag: 'SucceededCreate', id: 'x', identifier: 'ENG-999' }), q: 1 })
-      await postEvent(server.handler, page, { m: token({ _tag: 'ClickedCreate', status: null }), q: 2 })
+      // A forged event: a `submit` on a button that only handles `click`,
+      // then a real click on New issue. Only the click is applied.
+      const create = nodeOf(page.html, /id="new-issue"/)
+      await postBatch(server.handler, page, 1, [{ n: create, e: 'submit', p: payloads.submit() }])
+      await postBatch(server.handler, page, 2, [{ n: create, e: 'click', p: payloads.click }])
       const stream = await readUntil(await openStream(server.handler, page), 'new-issue-dialog')
-      assert.notInclude(stream, 'ENG-999')
+      assert.include(stream, 'new-issue-dialog')
     } finally {
       await server.dispose()
     }

@@ -1,13 +1,14 @@
 import { NodeHttpServer, NodeRuntime, NodeServices } from '@effect/platform-node'
 import { PgClient } from '@effect/sql-pg'
 import { type FileSystem, Layer, type Path, Redacted } from 'effect'
-import { HttpRouter, HttpServerResponse, HttpStaticServer } from 'effect/http'
+import { HttpRouter, HttpServerResponse } from 'effect/http'
 import { KeyValueStore } from 'effect/persistence'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 
 import * as Auth from '@/app/dispatch/auth'
 import * as ClusterStore from '@/app/dispatch/cluster-store'
+import * as Commands from '@/app/dispatch/commands'
 import * as Board from '@/app/dispatch/board'
 import * as Incident from '@/app/dispatch/incident'
 import * as Levers from '@/app/dispatch/levers'
@@ -36,9 +37,9 @@ const secured: Hyper.Options = {
 
 const page: Hyper.Options = {
   ...secured,
-  // Pages with islands load the islands bundle; it registers the custom
-  // elements and lazily loads MapLibre when a map mounts.
-  scripts: ['/assets/islands.js'],
+  // The client bundle with the crease map's mount; MapLibre loads when a
+  // map mounts.
+  client: { entry: fileURLToPath(new URL('./client.ts', import.meta.url)) },
   // The map loads its style, tiles and glyphs from OpenFreeMap.
   contentSecurityPolicy: { directives: { 'connect-src': ['https://tiles.openfreemap.org'] } },
   // Dispatch pages need a signed-in dispatcher; signing out ends them.
@@ -46,16 +47,15 @@ const page: Hyper.Options = {
 }
 
 const Routes = Layer.mergeAll(
-  Hyper.layer(Board.program, { ...page, path: '/' }),
-  Hyper.layer(Incident.program, { ...page, path: '/incidents/:id' }),
-  Hyper.layer(Greeter.program, { ...secured, path: '/greeter' }),
+  Hyper.layer(Board.page, { ...page, path: '/' }),
+  Hyper.layer(Incident.page, { ...page, path: '/incidents/:id' }),
+  Hyper.layer(Greeter.page, { ...secured, path: '/greeter' }),
   Auth.routes,
   HttpRouter.add(
     'GET',
     '/styles.css',
     HttpServerResponse.file(publicFile('styles.css'), { contentType: 'text/css' }),
   ),
-  HttpStaticServer.layer({ root: publicFile('assets'), prefix: '/assets' }),
   // Load and memory figures for experiments; never on by default.
   experiments ? Hyper.metricsRoutes : Layer.empty,
 )
@@ -72,6 +72,7 @@ const Snapshots: Layer.Layer<KeyValueStore.KeyValueStore, unknown, FileSystem.Fi
       : Hyper.fileStore(process.env['DISPATCH_SESSIONS_DIR'] ?? '.hyper-sessions')
 
 HttpRouter.serve(Routes).pipe(
+  Layer.provide(Commands.layer),
   Layer.provide([isWorker ? ClusterStore.workerLayer : Dispatch.layer, Snapshots]),
   Layer.provide(NodeServices.layer),
   Layer.provide(NodeHttpServer.layer(createServer, { port })),

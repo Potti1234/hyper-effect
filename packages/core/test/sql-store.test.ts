@@ -5,9 +5,9 @@ import { KeyValueStore } from 'effect/persistence'
 import { SqlClient } from 'effect/sql'
 
 import { sqlStore } from '../src/sql-store'
-import { openPage, openStream, postEvent, readUntil, serve, token } from '../src/testing'
+import { openPage, openStream, postEvent, readUntil, serve } from '../src/testing'
 
-import { program } from './fixtures/greeter'
+import { increment, named } from './fixtures/greeter'
 
 /* Snapshots in Postgres (phase B5). Needs a database:
    HYPER_TEST_DATABASE_URL=$(bash tools/postgres/start.sh) npx vitest run sql-store
@@ -57,13 +57,13 @@ describe.skipIf(url === undefined)('sqlStore on Postgres', () => {
       Layer.buildWithScope(Layer.provide(sqlStore({ table }), pg), scope),
     )
     const store = Context.make(KeyValueStore.KeyValueStore, Context.get(context, KeyValueStore.KeyValueStore))
-    const served = { ...program, name: 'sqlstore' }
+    const served = named('sqlstore')
     const w1 = serve(served, { node: 'w1' }, store)
     const w2 = serve(served, { node: 'w2' }, store)
     try {
       const page = await openPage(w1.handler)
-      assert.strictEqual((await postEvent(w1.handler, page, { m: token({ _tag: 'ClickedIncrement' }), q: 1 })).status, 204)
-      const text = await readUntil(await openStream(w2.handler, page), '</title>')
+      assert.strictEqual((await postEvent(w1.handler, page, increment(page.html, 1))).status, 204)
+      const text = await readUntil(await openStream(w2.handler, page), 'data: title')
       assert.match(text, /hyper-effect \(1\)/)
     } finally {
       await Promise.all([w1.dispose(), w2.dispose()])

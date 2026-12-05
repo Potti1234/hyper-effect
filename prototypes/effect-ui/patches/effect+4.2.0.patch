@@ -1,0 +1,31 @@
+diff --git a/node_modules/effect/dist/ui/Mount.js b/node_modules/effect/dist/ui/Mount.js
+index 2d16bd5..c7515ea 100644
+--- a/node_modules/effect/dist/ui/Mount.js
++++ b/node_modules/effect/dist/ui/Mount.js
+@@ -234,6 +234,13 @@ const define = (name, options, stream, run) => {
+   Object.defineProperty(factory, "name", {
+     value: name
+   });
++  // Prototype patch: a registry of mount definitions by name, so a host whose
++  // mounts run elsewhere (a server session driving a browser) can find the
++  // body a mount names. Names are not unique in 4.2.0, so each name keeps a list.
++  const registry = globalThis[Symbol.for("effect/ui/Mount/registry")] ??= new Map();
++  const named = registry.get(name);
++  if (named === undefined) registry.set(name, [factory]);
++  else named.push(factory);
+   return Object.assign(factory, {
+     [DefinitionTypeId]: DefinitionTypeId,
+     args: argsSchema
+diff --git a/node_modules/effect/dist/ui/internal/mountRun.js b/node_modules/effect/dist/ui/internal/mountRun.js
+index 726ec34..a40a43d 100644
+--- a/node_modules/effect/dist/ui/internal/mountRun.js
++++ b/node_modules/effect/dist/ui/internal/mountRun.js
+@@ -85,7 +85,7 @@ class Running {
+     });
+     const scope = this.scope;
+     const standIn = tree.host.runsMounts;
+-    const fiber = this.fiber = fork(tree, Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)), Effect.suspend(() => typeof standIn === "function" ? standIn(this, send) : this.mount.run(this.rec.node, args, changes, send)), true);
++    const fiber = this.fiber = fork(tree, Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)), Effect.suspend(() => typeof standIn === "function" ? standIn(this, send, changes) : this.mount.run(this.rec.node, args, changes, send)), true);
+     Effect.runSync(Scope.addFinalizer(scope, Fiber.interrupt(fiber)));
+     fiber.addObserver(exit => {
+       const failure = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause) ? exit.cause : undefined;

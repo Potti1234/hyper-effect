@@ -1,74 +1,86 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Option, Schema as S, Stream, SubscriptionRef } from 'effect'
-import { Subscription } from 'foldkit'
-import { defineMessageUnion } from 'foldkit/message'
+import { Effect, Schema as S, Stream } from 'effect'
+import { Subscription, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import type { Program } from '../src/program'
+import type { PageRequest } from '../src/page'
 import * as Session from '../src/session'
+import { nodeOf, payloads } from '../src/testing'
 
-/* Subscriptions start, stop and restart with their dependencies. */
+/* Subscriptions run in the session: they start, stop and restart with what
+   they depend on, not with other changes. */
 
 const Model = S.Struct({ on: S.Boolean, ticks: S.Number, label: S.String })
-type Model = typeof Model.Type
-const Message = defineMessageUnion({ Toggled: {}, Ticked: {}, Relabeled: { label: S.String } })
-type Message = typeof Message.Type
+const Message = UiSchema.TaggedEnum({ Toggled: {}, Ticked: {}, Relabeled: {} })
 
-const program: Program<Model, Message, Message> = {
-  name: 'subs',
-  Model,
-  ClientMessage: Message,
-  flags: () => Effect.void,
-  init: () => ({ model: { on: false, ticks: 0, label: '' } }),
-  update: (model, message) => {
-    switch (message._tag) {
-      case 'Toggled':
-        return { model: { ...model, on: !model.on } }
-      case 'Ticked':
-        return { model: { ...model, ticks: model.ticks + 1 } }
-      case 'Relabeled':
-        return { model: { ...model, label: message.label } }
-    }
+/** Counts how often the ticker's stream starts. */
+let starts = 0
+
+const Ticker = Html.component({ name: 'Ticker', model: Model, message: Message }).make({
+  init: () => ({ on: false, ticks: 0, label: '' }),
+  update: {
+    Toggled: $ => $.evolve({ on: !$.model.on }),
+    Ticked: $ => $.evolve({ ticks: $.model.ticks + 1 }),
+    Relabeled: $ => $.evolve({ label: `${$.model.label}x` }),
   },
-  view: (_, h) => ({ title: 'subs', body: h.div([], []) }),
-  subscriptions: Subscription.make<Model, Message>()(entry => ({
-    ticker: entry(
-      { on: S.Boolean },
-      {
-        modelToDependencies: model => ({ on: model.on }),
-        dependenciesToStream: ({ on }) =>
-          on ? Stream.tick('20 millis').pipe(Stream.map(() => Message.Ticked())) : Stream.empty,
-      },
+  subscriptions: ({ model }) => [
+    model.on &&
+      Subscription.make(
+        'ticker',
+        Stream.suspend(() => {
+          starts += 1
+          return Stream.tick('20 millis').pipe(Stream.as(Message.Ticked()))
+        }),
+      ),
+  ],
+  view: (h, model) =>
+    h.div.children(
+      h.button.attr('id', 'toggle').on('click', Message.Toggled()).children('toggle'),
+      h.button.attr('id', 'relabel').on('click', Message.Relabeled()).children('relabel'),
+      h.p.attr('id', 'ticks').children(String(model.ticks)),
+      h.p.attr('id', 'label').children(model.label),
     ),
-  })),
-}
+})
 
-const settle = (session: Session.Session<Model, Message>, predicate: (model: Model) => boolean) =>
-  SubscriptionRef.changes(session.model).pipe(
-    Stream.filter(predicate),
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.timeout('3 seconds'),
-  )
+const request: PageRequest = { url: new URL('http://localhost/'), params: {}, visitorId: 'v', cookies: {}, headers: {} }
+
+const ticksOf = (html: string) => Number(html.match(/<p id="ticks"[^>]*>(\d+)<\/p>/)?.[1])
+
+const settle = <P>(session: Session.Session<P>, predicate: (html: string) => boolean) =>
+  Effect.gen(function* () {
+    while (!predicate(session.html())) yield* Effect.sleep('10 millis')
+    return session.html()
+  }).pipe(Effect.timeout('3 seconds'))
 
 describe('subscriptions', () => {
   it.live('start, stop and restart with their dependencies, not with other changes', () =>
     Effect.gen(function* () {
-      const session = yield* Session.make(program, 'subs', { model: program.init().model, firstSequence: 1 })
+      const session = yield* Session.make(Ticker, 'subs', { props: {}, request })
+      const toggle = nodeOf(session.html(), /id="toggle"/)
+      const relabel = nodeOf(session.html(), /id="relabel"/)
+      const click = (i: number, n: number) => session.receive({ i, b: [{ n, e: 'click', p: payloads.click }] })
       yield* Effect.sleep('100 millis')
-      assert.strictEqual((yield* SubscriptionRef.get(session.model)).ticks, 0)
+      assert.strictEqual(ticksOf(session.html()), 0)
+      assert.strictEqual(starts, 0)
 
-      yield* session.dispatch(Message.Toggled())
-      yield* settle(session, model => model.ticks >= 3)
+      yield* click(1, toggle)
+      yield* settle(session, html => ticksOf(html) >= 3)
 
       // A change outside the dependencies does not restart the ticker.
-      yield* session.dispatch(Message.Relabeled({ label: 'x' }))
-      const ticking = yield* settle(session, model => model.label === 'x')
-      yield* settle(session, model => model.ticks >= ticking.ticks + 2)
+      yield* click(2, relabel)
+      const ticking = ticksOf(yield* settle(session, html => html.includes('>x</p>')))
+      yield* settle(session, html => ticksOf(html) >= ticking + 2)
+      assert.strictEqual(starts, 1)
 
-      yield* session.dispatch(Message.Toggled())
-      const stopped = yield* settle(session, model => !model.on)
+      yield* click(3, toggle)
+      const stopped = ticksOf(session.html())
       yield* Effect.sleep('150 millis')
-      assert.isAtMost((yield* SubscriptionRef.get(session.model)).ticks, stopped.ticks + 1)
+      assert.isAtMost(ticksOf(session.html()), stopped + 1)
+
+      // On again: a new stream.
+      yield* click(4, toggle)
+      yield* settle(session, html => ticksOf(html) >= stopped + 3)
+      assert.strictEqual(starts, 2)
       yield* session.close
     }),
   )

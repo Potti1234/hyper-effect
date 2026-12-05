@@ -1,6 +1,6 @@
 # Linear
 
-A clone of Linear's issue tracker built with hyper-effect: Foldkit programs whose loop runs on the server, on Effect, with Datastar in the browser. The experiment record (feature status, friction log, measurements, verdict) is in [EXPERIMENT.md](EXPERIMENT.md).
+A clone of Linear's issue tracker built with hyper-effect: Effect UI components whose renderer runs on the server, with Datastar in the browser. The experiment record (feature status, friction log, measurements, verdict) is in [EXPERIMENT.md](EXPERIMENT.md).
 
 ```sh
 npm run build                                  # CSS

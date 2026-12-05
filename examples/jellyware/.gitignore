@@ -1,0 +1,8 @@
+node_modules
+public/styles.css
+public/assets
+.hyper-sessions/
+
+# Change runs, pi credentials, typecheck cache
+.jellyware/
+test/.tmp/

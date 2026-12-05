@@ -1,0 +1,23 @@
+{
+  "name": "hyper-effect-effect-ui-prototype",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototype: Effect UI components rendered per session on the server, patched into the page by Datastar.",
+  "scripts": {
+    "postinstall": "patch-package --error-on-fail",
+    "build:client": "node build-client.mjs",
+    "start": "npm run build:client && node --import tsx src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "patch-package": "8.0.1",
+    "tsx": "^4.23.1",
+    "typescript": "^6.0.3"
+  }
+}

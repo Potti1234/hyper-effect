@@ -1,6 +1,6 @@
 # @hyper-effect/island
 
-Foldkit programs that run in the browser inside a server-rendered hyper-effect page, for everything that needs client-side reactivity: maps, canvases, drag and drop, file inputs.
+An Effect UI component that runs in the browser inside a server-rendered hyper-effect page, for what must not wait for the server: a chart following the pointer, a map being panned.
 
 ```sh
 npm install @hyper-effect/island
@@ -8,13 +8,21 @@ npm install @hyper-effect/island
 
 To start a new app: `npm create hyper-effect my-app`.
 
-| Entry | Runs in | Contents |
-|---|---|---|
-| `@hyper-effect/island/contract` | both | `define({ tag, Props, Event })`: the two Schemas the page and the island share |
-| `@hyper-effect/island` | server | `view(spec, { id, props, onEvent }, h)`: renders the custom element with its props and binds its events to Messages |
-| `@hyper-effect/island/client` | browser | `register(spec, make)`: a custom element that embeds the Foldkit program and wires its Ports |
-| `@hyper-effect/island/vite` | build | `islandsBuild({ entry, outDir })`: Vite config for the islands bundle |
+```ts
+// chart-contract.ts: shared by the page and the client entry
+export const Chart = Island.make('app-chart', {
+  Props: ChartProps,
+  Event: ChartEvent,
+  component: () => import('./chart.client').then(module => module.Chart),
+})
 
-Props travel as JSON in `data-props`; a morph that changes them reaches the island's inbound Port. Events leave through the outbound Port as `island-event` DOM events. The island's DOM sits in a `data-ignore-morph` wrapper, so morphs never rebuild it.
+// in a page's view
+Island.view(h, Chart, { id: 'done-per-day', props, onEvent: event => Message.ClickedDay({ x: event.x }) })
 
-Import the contract from `/contract` in browser code: the package root pulls in server rendering.
+// src/client.ts
+start(Kit, Charts)
+```
+
+- `make(name, { Props, Event, component })` is a Mount that runs the component with `BrowserHost.mountEffect`. The component is an `Html.component` with `props` and `events`; it is loaded when the island first mounts.
+- `view(h, island, { id, props, onEvent?, class? })` renders the island's element. New props reach the running component through `setProps`; what it emits comes back to the page as a Message, decoded with the Event Schema. Without `onEvent` the browser sends no events.
+- Register each island's contract module in the app's client entry, next to the kit.

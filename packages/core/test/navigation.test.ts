@@ -1,25 +1,50 @@
 import { afterAll, assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Schema as S } from 'effect'
+import { UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
-import { PageNotFound, PageRedirect, type Program } from '../src/program'
-import { openPage, openStream, readUntil, serve, type Page } from '../src/testing'
+import { LoadUrl, page as makePage, PageNotFound, PageRedirect, PushUrl } from '../src/page'
+import { type Handler, nodeOf, openPage, openStream, type Page, payloads, postBatch, readUntil, serve } from '../src/testing'
 
-import { Message, program as greeter, type ClientMessage, type Model } from './fixtures/greeter'
+/* Navigation within a session: `paths` plus `onUrlChange`, and the
+   navigation Commands. */
 
-/* Navigation within a session: `paths` plus `onUrlChange`. */
+const Props = S.Struct({ name: S.String })
+const Message = UiSchema.TaggedEnum({ ClickedPush: {}, ClickedLoad: {}, Clicked: {} })
+const Hello = Html.component({
+  name: 'Hello',
+  props: Props,
+  model: S.Struct({ clicks: S.Number }),
+  message: Message,
+}).make({
+  init: () => ({ clicks: 0 }),
+  update: {
+    ClickedPush: $ => $.run(PushUrl.make({ url: '/hello/pushed' })),
+    ClickedLoad: $ => $.run(LoadUrl.make({ url: '/elsewhere' })),
+    Clicked: $ => $.evolve({ clicks: $.model.clicks + 1 }),
+  },
+  view: (h, model) =>
+    h.main.children(
+      h.p.attr('id', 'hello').children(`Hello, ${h.props.name} (${model.clicks})`),
+      h.button.attr('id', 'push').on('click', Message.ClickedPush()).children('push'),
+      h.button.attr('id', 'load').on('click', Message.ClickedLoad()).children('load'),
+      h.button.attr('id', 'click').on('click', Message.Clicked()).children('click'),
+    ),
+})
 
-const program: Program<Model, Message, ClientMessage> = {
-  ...greeter,
+const nameOf = (params: Readonly<Record<string, string>>) => params['name'] ?? 'nobody'
+
+const navigating = makePage({
   name: 'navigating',
-  onUrlChange: request => {
-    const name = request.params['name'] ?? ''
+  component: Hello,
+  props: ({ params }) => Effect.succeed({ name: nameOf(params) }),
+  onUrlChange: ({ params }) => {
+    const name = nameOf(params)
     if (name === 'missing') return Effect.fail(new PageNotFound())
     if (name === 'elsewhere') return Effect.fail(new PageRedirect({ location: '/login' }))
-    return Effect.succeed(Message.ChangedName({ name }))
+    return Effect.succeed({ name })
   },
-}
-
-type Handler = Parameters<typeof openStream>[0]
+})
 
 const navigate = (handler: Handler, page: Page, u: string) =>
   handler(
@@ -31,21 +56,25 @@ const navigate = (handler: Handler, page: Page, u: string) =>
   )
 
 describe('navigation within a session', () => {
-  const server = serve(program, { paths: ['/hello/:name'] })
-  const plain = serve({ ...greeter, name: 'plain' }, { paths: ['/hello/:name'] })
+  const server = serve(navigating, { paths: ['/hello/:name'] })
+  const { onUrlChange: _, ...withoutUrlChange } = navigating
+  const plain = serve({ ...withoutUrlChange, name: 'plain' }, { paths: ['/hello/:name'] })
   afterAll(() => Promise.all([server.dispose(), plain.dispose()]))
 
   it('serves every pattern as a page and lists them for the page script', async () => {
     const page = await openPage(server.handler, '/hello/bob')
     assert.strictEqual(page.response.status, 200)
+    assert.include(page.html, 'Hello, bob (0)')
     assert.include(page.html, 'data-hyper-paths="[&quot;/&quot;,&quot;/hello/:name&quot;]"')
   })
 
-  it('turns a URL of the program into a Message of the same session', async () => {
+  it('turns a URL of the page into new props for the same session, keeping its state', async () => {
     const page = await openPage(server.handler)
+    const click = nodeOf(page.html, /id="click"/)
+    assert.strictEqual((await postBatch(server.handler, page, 1, [{ n: click, e: 'click', p: payloads.click }])).status, 204)
     const stream = await openStream(server.handler, page)
     assert.strictEqual((await navigate(server.handler, page, '/hello/ada')).status, 204)
-    assert.include(await readUntil(stream, 'ada'), 'ada')
+    assert.include(await readUntil(stream, 'Hello, ada (1)'), 'Hello, ada (1)')
   })
 
   it('loads a page for URLs the session does not take', async () => {
@@ -66,5 +95,28 @@ describe('navigation within a session', () => {
     assert.notInclude(page.html, 'data-hyper-paths="')
     const response = await navigate(plain.handler, page, '/hello/ada')
     assert.deepStrictEqual(await response.json(), { load: '/hello/ada' })
+  })
+
+  it('sends the navigation Commands to the page', async () => {
+    const page = await openPage(server.handler)
+    const reader = (await openStream(server.handler, page)).body!.getReader()
+    const decoder = new TextDecoder()
+    let events = ''
+    const readUntilText = async (needle: string) => {
+      while (!events.includes(needle)) {
+        const { value, done } = await reader.read()
+        if (done) break
+        events += decoder.decode(value, { stream: true })
+      }
+    }
+    // The stream is connected (it has sent the page) before the clicks: a
+    // Command's page commands go to the streams open when it runs.
+    await readUntilText('data: title')
+    await postBatch(server.handler, page, 1, [{ n: nodeOf(page.html, /id="push"/), e: 'click', p: payloads.click }])
+    await postBatch(server.handler, page, 2, [{ n: nodeOf(page.html, /id="load"/), e: 'click', p: payloads.click }])
+    await readUntilText('/elsewhere')
+    await reader.cancel()
+    assert.include(events, 'data: page [{"op":"pushUrl","url":"/hello/pushed"}]')
+    assert.include(events, 'data: page [{"op":"load","url":"/elsewhere"}]')
   })
 })

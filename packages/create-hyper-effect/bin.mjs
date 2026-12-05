@@ -20,7 +20,7 @@ const TEMPLATE = join(HERE, 'template')
 const SKILL = join(HERE, 'skill')
 const { version } = JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8'))
 /** Files renamed on the way: npm would treat them specially in the package. */
-const RENAMES = { '_package.json': 'package.json', _gitignore: '.gitignore' }
+const RENAMES = { _gitignore: '.gitignore' }
 const TEXT = /\.(ts|mjs|js|json|md|css|html|txt)$|^_?gitignore$/
 
 const fail = message => {
@@ -54,24 +54,39 @@ const findMonorepo = from => {
   }
 }
 
-const monorepo = findMonorepo(process.cwd())
-if (monorepo === undefined && core === undefined && version === '0.0.0') {
+const checkout = findMonorepo(process.cwd())
+const target = resolve(dir ?? (checkout === undefined ? name : join(checkout, 'apps', name)))
+const monorepo = findMonorepo(dirname(target))
+const workspace = monorepo !== undefined && dirname(target) === join(monorepo, 'apps')
+if (!workspace && core === undefined && version === '0.0.0') {
   fail('this is an unpublished build: run it inside the hyper-effect monorepo (the app goes to apps/<name>), or pass --core <version>.')
 }
-const target = resolve(dir ?? (monorepo === undefined ? name : join(monorepo, 'apps', name)))
 if (existsSync(target) && readdirSync(target).length > 0) fail(`${target} exists and is not empty`)
 
 const values = {
   name,
   title: title ?? name.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' '),
   // Inside the monorepo, npm workspaces link the local package.
-  coreVersion: core ?? (monorepo === undefined ? version : '*'),
+  coreVersion: core ?? (workspace ? '*' : version),
 }
-const fill = text => text.replace(/\{\{(name|title|coreVersion)\}\}/g, (_, key) => values[key])
+const fill = (text, json = false) => text.replace(/\{\{(name|title|coreVersion)\}\}/g, (_, key) =>
+  json ? JSON.stringify(values[key]).slice(1, -1) : values[key],
+)
+
+const appManifest = JSON.parse(fill(readFileSync(join(TEMPLATE, '_package.json'), 'utf8'), true))
+const patch = `effect+${appManifest.dependencies.effect}.patch`
+const bundledPatch = join(HERE, 'patches', patch)
+const patchSource = existsSync(bundledPatch) ? bundledPatch : join(HERE, '..', '..', 'patches', patch)
+if (!workspace) {
+  if (!existsSync(patchSource)) fail(`missing ${patch}`)
+  appManifest.dependencies['patch-package'] = '8.0.1'
+  appManifest.scripts.postinstall = 'patch-package --error-on-fail'
+}
 
 const copy = (from, to) => {
   mkdirSync(to, { recursive: true })
   for (const entry of readdirSync(from)) {
+    if (from === TEMPLATE && entry === '_package.json') continue
     const source = join(from, entry)
     const destination = join(to, RENAMES[entry] ?? entry)
     if (statSync(source).isDirectory()) copy(source, destination)
@@ -80,16 +95,20 @@ const copy = (from, to) => {
   }
 }
 copy(TEMPLATE, target)
-if (monorepo === undefined && existsSync(SKILL)) {
-  cpSync(SKILL, join(target, '.claude', 'skills', 'hyper-effect'), { recursive: true })
+writeFileSync(join(target, 'package.json'), `${JSON.stringify(appManifest, null, 2)}\n`)
+if (!workspace) {
+  const patches = join(target, 'patches')
+  mkdirSync(patches, { recursive: true })
+  cpSync(patchSource, join(patches, patch))
+  if (existsSync(SKILL)) cpSync(SKILL, join(target, '.claude', 'skills', 'hyper-effect'), { recursive: true })
 }
 
 const shown = relative(process.cwd(), target) || '.'
 console.log(`Created ${values.title} in ${shown}.
 
 Next:
-${monorepo === undefined ? `  cd ${shown}\n  npm install` : '  npm install            # at the monorepo root: links the new workspace'}
   cd ${shown}
+${workspace ? '  npm install            # also links the workspace from the monorepo root' : '  npm install'}
   npm start              # http://localhost:4000, sign in with any name
   npm test
   npm run check          # the browser check, against the running server

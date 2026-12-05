@@ -1,10 +1,10 @@
 import { afterAll, assert, describe, it } from '@effect/vitest'
 import { Effect, Schema as S } from 'effect'
-import { Command } from 'foldkit'
+import { Command, Head } from 'effect/ui'
 
-import { openPage, openStream, postEvent, readUntil, serve, token } from '../src/testing'
+import { openPage, openStream, postEvent, readUntil, serve } from '../src/testing'
 
-import { init, Message, program } from './fixtures/greeter'
+import * as Greeter from './fixtures/greeter'
 
 /* Speculation-rules prefetch: a prefetched page starts no session; following
    the link starts it from the URL when its stream opens. */
@@ -12,7 +12,7 @@ import { init, Message, program } from './fixtures/greeter'
 const prefetch = { 'sec-purpose': 'prefetch' }
 
 describe('prefetch', () => {
-  const server = serve({ ...program, name: 'prefetched' }, { prefetch: ['/issue/*'] })
+  const server = serve(Greeter.named('prefetched'), { prefetch: ['/issue/*'] })
   afterAll(() => server.dispose())
 
   it('lists the prefetch patterns as speculation rules', async () => {
@@ -35,38 +35,36 @@ describe('prefetch', () => {
     assert.notStrictEqual(sessionId, '')
     assert.include(html, 'hyper-effect (0)')
     const prefetched = { program: 'prefetched', sessionId, cookie: first.cookie }
+    // The prefetch has no node ids; the stream sends the session's markup.
+    // The opened page has the same, since the two render the same view.
+    assert.notInclude(html, 'data-eui-n')
     // Nothing holds it: an event before the stream opens finds no session.
-    assert.strictEqual(
-      (await postEvent(server.handler, prefetched, { m: token({ _tag: 'ClickedIncrement' }), q: 1 })).status,
-      410,
-    )
+    assert.strictEqual((await postEvent(server.handler, prefetched, Greeter.increment(first.html, 1))).status, 410)
     // The followed link opens the stream, which starts the session from the URL.
     const stream = await openStream(server.handler, prefetched)
     assert.strictEqual(stream.status, 200)
-    assert.include(await readUntil(stream, '</title>'), 'hyper-effect (0)')
-    assert.strictEqual(
-      (await postEvent(server.handler, prefetched, { m: token({ _tag: 'ClickedIncrement' }), q: 1 })).status,
-      204,
-    )
+    assert.include(await readUntil(stream, 'data: title'), 'hyper-effect (0)')
+    assert.strictEqual((await postEvent(server.handler, prefetched, Greeter.increment(first.html, 1))).status, 204)
   })
 })
 
 describe('prefetch with init Commands', () => {
   let initRuns = 0
-  const CountInitRun = Command.define('CountInitRun', {
-    args: { reason: S.String },
-    messages: [Message.ClickedIncrement],
-    execute: () =>
-      Effect.sync(() => {
-        initRuns += 1
-        return Message.ClickedIncrement()
-      }),
-  })
+  const CountInitRun = Command.make('CountInitRun', { args: { reason: S.String } }, () =>
+    Effect.sync(() => {
+      initRuns += 1
+      return Greeter.Message.ClickedIncrement()
+    }),
+  )
   const server = serve(
     {
-      ...program,
-      name: 'prefetched-init',
-      init: () => ({ ...init(), commands: [CountInitRun({ reason: 'init' })] }),
+      ...Greeter.named('prefetched-init'),
+      component: Greeter.definition.make({
+        init: $ => $.set(Greeter.initial).run(CountInitRun.make({ reason: 'init' })),
+        update: Greeter.update,
+        head: $ => [Head.title(`hyper-effect (${$.model.count})`)],
+        view: Greeter.view,
+      }),
     },
     { prefetch: ['/issue/*'] },
   )

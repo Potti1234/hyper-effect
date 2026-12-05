@@ -1,10 +1,14 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Scene, Story } from 'foldkit/test'
+import { Effect } from 'effect'
+import type { Component } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
-import { type Product, draftOf } from '@/app/catalog/domain'
+import { type Draft, type Product, draftOf } from '@/app/catalog/domain'
+import { LoadCurrent, SaveProduct, StoreImage } from '@/app/products/commands'
 import * as Edit from '@/app/products/edit'
 
-/* The edit page's update and view with Foldkit's Story and Scene. */
+/* The edit page's update and view with Effect UI's Story and HtmlScene. */
 
 const product: Product = {
   id: 'P0007',
@@ -24,116 +28,117 @@ const product: Product = {
 const editor = { name: 'ada', role: 'editor' } as const
 const viewer = { name: 'grace', role: 'viewer' } as const
 
-const model = (overrides: Partial<Edit.Model> = {}): Edit.Model => ({
-  ...Edit.init({ user: editor, product }).model,
-  ...overrides,
-})
+type Message = Component.Message<typeof Edit.ProductEdit>
+
+// The page's Messages are not exported; these are their plain values.
+const Message = {
+  ChangedField: (field: keyof Draft, value: string): Message => ({ _tag: 'ChangedField', field, value }),
+  ChoseImage: (files: ReadonlyArray<File>): Message => ({ _tag: 'ChoseImage', files }),
+  ClickedSave: (): Message => ({ _tag: 'ClickedSave' }),
+  ClickedTakeTheirs: (): Message => ({ _tag: 'ClickedTakeTheirs' }),
+  ClickedConfirmDelete: (): Message => ({ _tag: 'ClickedConfirmDelete' }),
+  ChangedCatalog: (): Message => ({ _tag: 'ChangedCatalog' }),
+}
 
 const png = (size = 8) => new File([new Uint8Array(size)], 'photo.png', { type: 'image/png' })
 const image = { id: 'img-1', name: 'photo.png', type: 'image/png', size: 8 }
+const imageFile = Locator.attr('id', 'image-file')
 
 describe('product editor: update (Story)', () => {
-  it('lets viewers change nothing, whatever the page sends', () => {
-    Story.story(
-      Edit.update,
-      Story.given(model({ user: viewer })),
-      Story.message(Edit.Message.ChangedField({ field: 'name', value: 'Hacked' })),
-      Story.message(Edit.Message.ClickedSave()),
-      Story.message(Edit.Message.ChoseImage({ files: [png()] })),
-      Story.message(Edit.Message.ClickedConfirmDelete()),
-      Story.Command.expectNone(),
-      Story.model(next => assert.strictEqual(next.draft.name, 'Steel hammer')),
-    )
-  })
+  it.effect('lets viewers change nothing, whatever the page sends', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Edit.ProductEdit, { user: viewer, product })
+      s.send(Message.ChangedField('name', 'Hacked'))
+        .send(Message.ClickedSave())
+        .send(Message.ChoseImage([png()]))
+        .send(Message.ClickedConfirmDelete())
+        .expectNone()
+      assert.strictEqual(s.model.draft.name, 'Steel hammer')
+    }).pipe(Effect.scoped),
+  )
 
-  it('shows Schema errors next to the fields instead of saving', () => {
-    Story.story(
-      Edit.update,
-      Story.given(model({ draft: { ...draftOf(product), name: ' ', price: '12,50', sku: 'tls-7' } })),
-      Story.message(Edit.Message.ClickedSave()),
-      Story.Command.expectNone(),
-      Story.model(next => {
-        assert.deepStrictEqual(Object.keys(next.errors).sort(), ['name', 'price', 'sku'])
-        assert.strictEqual(next.errors['price'], 'A price like 12.50.')
-      }),
-    )
-  })
+  it.effect('shows Schema errors next to the fields instead of saving', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Edit.ProductEdit, { user: editor, product })
+      s.given(model => ({ ...model, draft: { ...draftOf(product), name: ' ', price: '12,50', sku: 'tls-7' } }))
+        .send(Message.ClickedSave())
+        .expectNone()
+      assert.deepStrictEqual(Object.keys(s.model.errors).sort(), ['name', 'price', 'sku'])
+      assert.strictEqual(s.model.errors['price'], 'A price like 12.50.')
+    }).pipe(Effect.scoped),
+  )
 
-  it('saves from the revision it started at, and turns a conflict into a choice', () => {
-    const theirs = { ...product, name: 'Their hammer', revision: 5, updatedBy: 'other' }
-    Story.story(
-      Edit.update,
-      Story.given(model({ draft: { ...draftOf(product), name: 'My hammer' } })),
-      Story.message(Edit.Message.ClickedSave()),
-      Story.model(next => assert.strictEqual(next.saveState._tag, 'Saving')),
-      Story.Command.resolve(Edit.SaveProduct, Edit.Message.FoundConflict({ current: theirs })),
-      Story.model(next => {
-        assert.strictEqual(next.conflict?.revision, 5)
-        assert.strictEqual(next.draft.name, 'My hammer')
-      }),
-      Story.message(Edit.Message.ClickedTakeTheirs()),
-      Story.model(next => {
-        assert.isNull(next.conflict)
-        assert.strictEqual(next.draft.name, 'Their hammer')
-        assert.strictEqual(next.product?.revision, 5)
-      }),
-    )
-  })
+  it.effect('saves from the revision it started at, and turns a conflict into a choice', () =>
+    Effect.gen(function* () {
+      const theirs = { ...product, name: 'Their hammer', revision: 5, updatedBy: 'other' }
+      const draft = { ...draftOf(product), name: 'My hammer' }
+      const s = yield* Story.make(Edit.ProductEdit, { user: editor, product })
+      s.given(model => ({ ...model, draft })).send(Message.ClickedSave())
+      assert.strictEqual(s.model.saveState._tag, 'Saving')
+      s.expectExact(SaveProduct.make({ id: product.id, revision: 4, draft, image: null, by: 'ada' })).resolve(
+        SaveProduct,
+        { _tag: 'Conflict', current: theirs },
+      )
+      assert.strictEqual(s.model.conflict?.revision, 5)
+      assert.strictEqual(s.model.draft.name, 'My hammer')
+      s.send(Message.ClickedTakeTheirs())
+      assert.isNull(s.model.conflict)
+      assert.strictEqual(s.model.draft.name, 'Their hammer')
+      assert.strictEqual(s.model.product?.revision, 5)
+    }).pipe(Effect.scoped),
+  )
 
-  it('uploads a chosen image and keeps only the reference', () => {
-    Story.story(
-      Edit.update,
-      Story.given(model()),
-      Story.message(Edit.Message.ChoseImage({ files: [png()] })),
-      Story.model(next => assert.strictEqual(next.imageState._tag, 'Uploading')),
-      Story.Command.resolve(Edit.StoreImage, Edit.Message.StoredImage({ image })),
-      Story.model(next => {
-        assert.deepStrictEqual(next.image, image)
-        assert.strictEqual(next.imageState._tag, 'Idle')
-      }),
-    )
-  })
+  it.effect('uploads a chosen image and keeps only the reference', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Edit.ProductEdit, { user: editor, product })
+      s.send(Message.ChoseImage([png()]))
+      assert.strictEqual(s.model.imageState._tag, 'Uploading')
+      s.expectHas(StoreImage).resolve(StoreImage, { _tag: 'Stored', image })
+      assert.deepStrictEqual(s.model.image, image)
+      assert.strictEqual(s.model.imageState._tag, 'Idle')
+    }).pipe(Effect.scoped),
+  )
 
-  it('refuses images over 2 MB before uploading them anywhere', () => {
-    Story.story(
-      Edit.update,
-      Story.given(model()),
-      Story.message(Edit.Message.ChoseImage({ files: [png(3 * 1024 * 1024)] })),
-      Story.Command.expectNone(),
-      Story.model(next => assert.strictEqual(next.imageState._tag, 'Failed')),
-    )
-  })
+  it.effect('refuses images over 2 MB before uploading them anywhere', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Edit.ProductEdit, { user: editor, product })
+      s.send(Message.ChoseImage([png(3 * 1024 * 1024)])).expectNone()
+      assert.strictEqual(s.model.imageState._tag, 'Failed')
+    }).pipe(Effect.scoped),
+  )
 
-  it('notices when someone else saved meanwhile', () => {
-    Story.story(
-      Edit.update,
-      Story.given(model()),
-      Story.message(Edit.Message.ChangedCatalog()),
-      Story.Command.resolve(Edit.LoadCurrent, Edit.Message.GotCurrent({ current: { ...product, revision: 5 } })),
-      Story.model(next => assert.strictEqual(next.conflict?.revision, 5)),
-    )
-  })
+  it.effect('notices when someone else saved meanwhile', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(Edit.ProductEdit, { user: editor, product })
+      s.send(Message.ChangedCatalog())
+        .expectExact(LoadCurrent.make({ id: product.id }))
+        .resolve(LoadCurrent, { ...product, revision: 5 })
+      assert.strictEqual(s.model.conflict?.revision, 5)
+    }).pipe(Effect.scoped),
+  )
 })
 
-describe('product editor: view (Scene)', () => {
-  it('uploads from the file input and shows the image', () => {
-    Scene.scene(
-      Edit.program,
-      Scene.given(model()),
-      Scene.changeFiles(Scene.selector('#image-file'), [png()]),
-      Scene.Command.resolve(Edit.StoreImage, Edit.Message.StoredImage({ image })),
-      Scene.expect(Scene.altText('photo.png')).toHaveAttr('src', '/images/img-1'),
-    )
-  })
+describe('product editor: view (HtmlScene)', () => {
+  it.effect('uploads from the file input and shows the image', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Edit.ProductEdit, { user: editor, product })
+      s.change(imageFile, { files: [png()] })
+        .resolve(StoreImage, { _tag: 'Stored', image })
+        .expect(Locator.attr('alt', 'photo.png'))
+        .toHaveAttribute('src', '/images/img-1')
+    }).pipe(Effect.scoped),
+  )
 
-  it('is read-only for viewers', () => {
-    Scene.scene(
-      Edit.program,
-      Scene.given(model({ user: viewer })),
-      // Read-only inputs are a DOM property in Foldkit's vnodes; the browser
-      // check asserts the attribute on the server-rendered page.
-      Scene.expect(Scene.role('button', { name: 'Save changes' })).toBeAbsent(),
-      Scene.expect(Scene.selector('#image-file')).toBeAbsent(),
-    )
-  })
+  it.effect('is read-only for viewers', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Edit.ProductEdit, { user: viewer, product })
+      s.expect(HtmlLocator.role('button', { name: 'Save changes' }))
+        .toBeAbsent()
+        .expect(imageFile)
+        .toBeAbsent()
+        // Foldkit set readOnly as a DOM property; Effect UI renders the attribute.
+        .expect(HtmlLocator.label('Name'))
+        .toHaveAttribute('readonly')
+    }).pipe(Effect.scoped),
+  )
 })

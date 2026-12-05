@@ -14,17 +14,12 @@
     "check": "node scripts/check.mjs"
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.2",
-    "@foldkit/ui": "0.170.0",
+    "@effect/platform-node": "4.2.0",
     "@hyper-effect/core": "0.1.2",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "effect": "4.1.2",
-    "foldkit": "0.170.0",
-    "tailwind-merge": "^3.7.0"
+    "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.1.2",
+    "@effect/vitest": "4.2.0",
     "@tailwindcss/cli": "^4.3.1",
     "@types/node": "^22.0.0",
     "playwright": "1.62.1",

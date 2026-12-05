@@ -2,10 +2,9 @@ import { type Duration, Effect, Stream } from 'effect'
 
 /** `f`, computed once per distinct input (by reference) and shared by every
  *  caller. For Messages built from a shared feed: every session of a page
- *  subscribes to the same store, and a Foldkit Message constructor validates
- *  and copies its payload, so without this each of N sessions builds its own
- *  copy of every change. With it they share one Message, and the deps of
- *  regions that read it compare by reference at once:
+ *  subscribes to the same store, and a Message constructor validates and
+ *  copies its payload, so without this each of N sessions builds its own
+ *  copy of every change. With it they share one Message:
  *
  *  ```ts
  *  const changed = memoizeLast((state: State) => Message.ChangedStore(state))

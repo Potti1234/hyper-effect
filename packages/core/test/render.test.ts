@@ -1,32 +1,49 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { HtmlServer } from 'effect/ui/html'
 
-import type { Binder } from '../src/binding'
-import { renderModel } from '../src/session'
+import type { PageRequest } from '../src/page'
+import * as Session from '../src/session'
 
-import { program } from './fixtures/greeter'
+import { definition, initial, update, view } from './fixtures/greeter'
 
-const binder: Binder<never> = {
-  endpoint: '/_hyper/test/s/1',
-  bindMessage: message => `m: '${Buffer.from(JSON.stringify(message)).toString('base64url')}'`,
-  registerHandler: () => 'a.0',
-  registerInput: () => {},
-}
+/* The remote host serializes the tree as Effect UI's own server renderer
+   does; it only adds what the client needs (`data-eui-*`). */
 
-describe('production render path', () => {
-  it.effect('serializes exactly what the validated render produces', () =>
+const request: PageRequest = { url: new URL('http://localhost/'), params: {}, visitorId: 'v', cookies: {}, headers: {} }
+
+/** The greeter, starting from a Model full of markup. */
+const Tricky = definition.make({
+  init: () => ({
+    ...initial,
+    name: 'Quotes " and <tags> & ampersands',
+    greetings: ['<b>bold</b>', "it's", 'a & b'],
+    serverTime: '<script>alert(1)</script>',
+  }),
+  update,
+  view,
+})
+
+/** The root's markup without what the remote host adds for the client. */
+const withoutClientAttributes = (html: string) =>
+  html
+    .replace(/^<div id="hyper-root-listeners"[^>]*><\/div>/, '')
+    .replace(/^<div id="hyper-root">([\s\S]*)<\/div>$/, '$1')
+    .replace(/ data-eui-[a-z]+="[^"]*"/g, '')
+    .replace(/ data-preserve-attr="[^"]*"/g, '')
+
+describe('render', () => {
+  it.live('serializes what Effect UI’s server renderer produces', () =>
     Effect.gen(function* () {
-      const model = {
-        ...program.init().model,
-        name: 'Quotes " and <tags> & ampersands',
-        greetings: ['<b>bold</b>', "it's"],
-      }
-      /* eslint-disable-next-line @typescript-eslint/consistent-type-assertions */
-      const anyProgram = program as never
-      const validated = yield* renderModel(anyProgram, model, binder, { validate: true })
-      const direct = yield* renderModel(anyProgram, model, binder, { validate: false })
-      assert.strictEqual(direct.html, validated.html)
-      assert.strictEqual(direct.title, validated.title)
+      const session = yield* Session.make(Tricky, 'render', { props: {}, request })
+      const remote = withoutClientAttributes(session.html())
+      yield* session.close
+      const server = yield* HtmlServer.renderToHtml(Tricky, {})
+      // Less the hydration markers around each instance, which a remote host
+      // does not need.
+      assert.strictEqual(remote, server.html.replace(/<!--[[\]][^>]*-->/g, ''))
+      assert.include(remote, 'Quotes &quot; and &lt;tags&gt; &amp; ampersands')
+      assert.include(remote, '<li>&lt;b&gt;bold&lt;/b&gt;</li>')
     }),
   )
 })

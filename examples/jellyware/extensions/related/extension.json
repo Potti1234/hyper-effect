@@ -1,0 +1,28 @@
+{
+  "id": "related",
+  "name": "Related issues",
+  "version": "2",
+  "entry": "extension.ts",
+  "description": "A card on each issue: open issues that share a label, and an action to mark the issue urgent.",
+  "settings": {
+    "title": {
+      "type": "string",
+      "label": "Card title",
+      "default": "Related"
+    },
+    "max": {
+      "type": "number",
+      "label": "Issues shown",
+      "description": "How many open issues the card lists; it shows at most 10. Each member may choose their own number; this one is the default.",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "scope": "member"
+    },
+    "urgentAction": {
+      "type": "boolean",
+      "label": "Offer \"Mark urgent\"",
+      "default": true
+    }
+  }
+}

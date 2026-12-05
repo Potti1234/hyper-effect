@@ -1,26 +1,5 @@
 {
   "repository": "Potti1234/creaseui",
-  "commit": "cb5c917223ee6cec47ca4ff1c71603c4ad0d759c",
-  "differences": {
-    "examples/admin/src/ui/alert.ts": {
-      "reason": "older copy: success/warning variants use chart-2/chart-4 instead of the success/warning tokens",
-      "sha256": "f9622b1958bf6705"
-    },
-    "examples/admin/src/ui/field.ts": {
-      "reason": "older copy: description link hover is not gated on hover-capable pointers",
-      "sha256": "fc06c3bde653f929"
-    },
-    "examples/admin/src/ui/table.ts": {
-      "reason": "id on the table parts so they can be regions (to propose upstream); older copy without ariaLabel",
-      "sha256": "4ca13299c90859e1"
-    },
-    "examples/dispatch/src/ui/field.ts": {
-      "reason": "older copy: description link hover is not gated on hover-capable pointers",
-      "sha256": "fc06c3bde653f929"
-    },
-    "examples/dispatch/src/ui/toggle.ts": {
-      "reason": "older copy: no data-size attribute",
-      "sha256": "d9a42d537a25c9dc"
-    }
-  }
+  "commit": "1af12fe7081037b912cad48b29f03979ade4c4a1",
+  "differences": {}
 }

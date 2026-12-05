@@ -1,0 +1,36 @@
+{
+  "name": "@hyper-effect/jellyware",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Extensions for hyper-effect apps: loaded, swapped and unloaded while the app runs, on Graft's dynamic layers.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=26"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./island": "./src/islands/browser.ts",
+    "./island-host": "./src/islands/host.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@graftland/graft": "0.7.0",
+    "@hyper-effect/core": "0.1.2",
+    "@hyper-effect/island": "0.1.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.3"
+  },
+  "peerDependencies": {
+    "effect": "~4.2.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.0",
+    "effect": "4.2.0",
+    "vitest": "^5.0.5"
+  }
+}

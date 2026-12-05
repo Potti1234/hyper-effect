@@ -1,14 +1,18 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Scene, Story } from 'foldkit/test'
-import type { ApplicationConfigWithFlags } from 'foldkit/runtime'
+import { Effect } from 'effect'
+import { Component } from 'effect/ui'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
-import type { Product } from '@/app/catalog/domain'
+import { ReplaceUrl } from '@hyper-effect/core'
+
+import type { Product, Query } from '@/app/catalog/domain'
 import { defaultQuery } from '@/app/catalog/domain'
-import type { Catalog } from '@/app/catalog/store'
+import { LoadPage } from '@/app/products/commands'
 import * as List from '@/app/products/list'
 
-/* The list page's update and view, tested with Foldkit's own Story and Scene
-   helpers: a server program's update and view are plain Foldkit functions. */
+/* The list page's update and view with Effect UI's Story and HtmlScene:
+   a page is an ordinary Effect UI component. */
 
 const product = (index: number, overrides: Partial<Product> = {}): Product => ({
   id: `P${index}`,
@@ -29,106 +33,103 @@ const product = (index: number, overrides: Partial<Product> = {}): Product => ({
 const editor = { name: 'ada', role: 'editor' } as const
 const viewer = { name: 'grace', role: 'viewer' } as const
 
-const model: List.Model = {
+type Props = Component.Props<typeof List.ProductList>
+type Message = Component.Message<typeof List.ProductList>
+
+const page = { items: [product(1), product(2)], total: 45 }
+const props = (query: Query = defaultQuery, overrides: Partial<Props> = {}): Props => ({
   user: editor,
-  query: defaultQuery,
-  page: { items: [product(1), product(2)], total: 45 },
-  shownQuery: defaultQuery,
-  isLoading: false,
-}
-
-// Compile-time: the program's Foldkit part fits Foldkit's application config,
-// so the same Model, init, update, view and subscriptions could run in a
-// browser runtime.
-type FoldkitCore = Pick<
-  ApplicationConfigWithFlags<List.Model, List.Message, List.Flags, Catalog>,
-  'Model' | 'update' | 'view' | 'subscriptions' | 'init'
->
-const portable: FoldkitCore = List.program
-void portable
-
-describe('product list: update (Story)', () => {
-  it('searching starts at page 1, loads, and mirrors the query into the URL', () => {
-    const searched = { ...defaultQuery, search: 'hammer' }
-    Story.story(
-      List.update,
-      Story.given({ ...model, query: { ...defaultQuery, page: 3 } }),
-      Story.message(List.Message.ChangedSearch({ search: 'hammer' })),
-      Story.model(next => {
-        assert.deepStrictEqual(next.query, searched)
-        assert.isTrue(next.isLoading)
-      }),
-      Story.Command.resolve(List.ReplaceUrl, List.Message.CompletedReplaceUrl()),
-      Story.Command.resolve(
-        List.LoadPage,
-        List.Message.GotPage({ query: searched, page: { items: [product(9)], total: 1 } }),
-      ),
-      Story.model(next => {
-        assert.isFalse(next.isLoading)
-        assert.deepStrictEqual(next.page.items.map(item => item.id), ['P9'])
-      }),
-    )
-  })
-
-  it('ignores a page that answers an older query', () => {
-    Story.story(
-      List.update,
-      Story.given({ ...model, query: { ...defaultQuery, search: 'new' }, isLoading: true }),
-      Story.message(List.Message.GotPage({ query: { ...defaultQuery, search: 'old' }, page: { items: [], total: 0 } })),
-      Story.model(next => {
-        assert.strictEqual(next.page.total, 45)
-        assert.isTrue(next.isLoading)
-      }),
-    )
-  })
-
-  it('sorting the same column flips the direction', () => {
-    Story.story(
-      List.update,
-      Story.given({ ...model, query: { ...defaultQuery, sort: 'price', descending: false } }),
-      Story.message(List.Message.ClickedSort({ column: 'price' })),
-      Story.model(next => assert.isTrue(next.query.descending)),
-      Story.Command.resolve(List.ReplaceUrl, List.Message.CompletedReplaceUrl()),
-      Story.Command.resolve(
-        List.LoadPage,
-        List.Message.GotPage({ query: { ...defaultQuery, sort: 'price', descending: true }, page: model.page }),
-      ),
-    )
-  })
+  query,
+  page,
+  ...overrides,
 })
 
-describe('product list: view (Scene)', () => {
-  it('renders rows, pages and the create link for editors', () => {
-    Scene.scene(
-      List.program,
-      Scene.given(model),
-      Scene.expect(Scene.selector('#product-P1')).toContainText('Hammer 1'),
-      Scene.expect(Scene.selector('#pager span')).toHaveText('1–20 of 45 products'),
-      Scene.expect(Scene.role('link', { name: 'New product' })).toExist(),
-    )
-  })
+// The page's Messages are not exported; these are their plain values.
+const Message = {
+  ChangedSearch: (search: string): Message => ({ _tag: 'ChangedSearch', search }),
+  ClickedSort: (column: Query['sort']): Message => ({ _tag: 'ClickedSort', column }),
+  GotPage: (query: Query, page: Props['page']): Message => ({ _tag: 'GotPage', query, page }),
+}
 
-  it('hides the create link from viewers', () => {
-    Scene.scene(
-      List.program,
-      Scene.given({ ...model, user: viewer }),
-      Scene.expect(Scene.role('link', { name: 'New product' })).toBeAbsent(),
-    )
-  })
+const pager = Locator.inside(Locator.attr('id', 'pager'), Locator.attr('aria-live', 'polite'))
+const newProduct = HtmlLocator.role('link', { name: 'New product' })
 
-  it('pages with the pagination buttons', () => {
-    Scene.scene(
-      List.program,
-      Scene.given(model),
-      Scene.click(Scene.role('button', { name: 'Go to page 2' })),
-      Scene.Command.expectHas(List.LoadPage, List.ReplaceUrl),
-      Scene.Command.resolve(List.ReplaceUrl, List.Message.CompletedReplaceUrl()),
-      Scene.Command.resolve(
-        List.LoadPage,
-        List.Message.GotPage({ query: { ...defaultQuery, page: 2 }, page: { items: [product(21)], total: 45 } }),
-      ),
-      Scene.expect(Scene.selector('#product-P21')).toExist(),
-      Scene.expect(Scene.selector('#pager span')).toHaveText('21–40 of 45 products'),
-    )
-  })
+describe('product list: update (Story)', () => {
+  it.effect('searching starts at page 1, loads, and mirrors the query into the URL', () =>
+    Effect.gen(function* () {
+      const searched = { ...defaultQuery, search: 'hammer' }
+      const s = yield* Story.make(List.ProductList, props({ ...defaultQuery, page: 3 }))
+      s.send(Message.ChangedSearch('hammer'))
+      assert.deepStrictEqual(s.model.query, searched)
+      assert.isTrue(s.model.isLoading)
+      s.expectExact(LoadPage.make({ query: searched }), ReplaceUrl.make({ url: '/products?q=hammer' }))
+        .resolve(ReplaceUrl, Component.noop)
+        .resolve(LoadPage, { query: searched, page: { items: [product(9)], total: 1 } })
+      assert.isFalse(s.model.isLoading)
+      assert.deepStrictEqual(
+        s.model.page.items.map(item => item.id),
+        ['P9'],
+      )
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('ignores a page that answers an older query', () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(List.ProductList, props({ ...defaultQuery, search: 'new' }))
+      s.given(model => ({ ...model, isLoading: true })).send(
+        Message.GotPage({ ...defaultQuery, search: 'old' }, { items: [], total: 0 }),
+      )
+      assert.strictEqual(s.model.page.total, 45)
+      assert.isTrue(s.model.isLoading)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('sorting the same column flips the direction', () =>
+    Effect.gen(function* () {
+      const sorted = { ...defaultQuery, sort: 'price', descending: true } as const
+      const s = yield* Story.make(List.ProductList, props({ ...defaultQuery, sort: 'price', descending: false }))
+      s.send(Message.ClickedSort('price'))
+      assert.isTrue(s.model.query.descending)
+      s.expectHas(LoadPage.make({ query: sorted }))
+        .resolve(ReplaceUrl, Component.noop)
+        .resolve(LoadPage, { query: sorted, page })
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('product list: view (HtmlScene)', () => {
+  it.effect('renders rows, pages and the create link for editors', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(List.ProductList, props())
+      s.expect(Locator.attr('id', 'product-P1'))
+        .toHaveText(/Hammer 1/)
+        .expect(pager)
+        .toHaveText('1–20 of 45 products')
+        .expect(newProduct)
+        .toExist()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('hides the create link from viewers', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(List.ProductList, props(defaultQuery, { user: viewer }))
+      s.expect(newProduct).toBeAbsent()
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('pages with the pagination buttons', () =>
+    Effect.gen(function* () {
+      const second = { ...defaultQuery, page: 2 }
+      const s = yield* HtmlScene.make(List.ProductList, props())
+      s.click(HtmlLocator.role('button', { name: 'Go to page 2' }))
+        .expectHas(LoadPage)
+        .expectHas(ReplaceUrl)
+        .resolve(ReplaceUrl, Component.noop)
+        .resolve(LoadPage, { query: second, page: { items: [product(21)], total: 45 } })
+        .expect(Locator.attr('id', 'product-P21'))
+        .toExist()
+        .expect(pager)
+        .toHaveText('21–40 of 45 products')
+    }).pipe(Effect.scoped),
+  )
 })

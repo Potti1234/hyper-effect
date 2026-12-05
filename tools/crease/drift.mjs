@@ -1,7 +1,8 @@
 /* Checks the creaseui copies under apps/ and examples/ against creaseui.
 
-   creaseui is a copy-in registry: `src/ui/<name>.ts` in a workspace is the
-   app's own code, installed from creaseui's `src/ui/<name>.ts`. This lists
+   creaseui is a copy-in registry: `src/crease/**` in a workspace is the
+   app's own code, copied from creaseui's Effect UI sources
+   (`effect-ui/src/**`) by tools/crease/copy-effect-ui.mjs. This lists
    every copy that differs from creaseui at the commit pinned in
    upstream.json. A difference is accepted only when upstream.json records it
    (with a reason and the hash of the copy), so a local patch is a decision
@@ -15,9 +16,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = new URL('../..', import.meta.url).pathname
+const root = fileURLToPath(new URL('../..', import.meta.url))
 const recordPath = join(root, 'tools/crease/upstream.json')
 const record = JSON.parse(readFileSync(recordPath, 'utf8'))
 const isWriting = process.argv.includes('--write')
@@ -43,33 +45,39 @@ const upstream = async path => {
   return response.text()
 }
 
-const copies = ['apps', 'examples'].flatMap(group =>
-  readdirSync(join(root, group))
-    .map(workspace => join(group, workspace, 'src/ui'))
+/** Every file under `dir`, as paths from the repository root with `/`. */
+const filesUnder = dir =>
+  readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+
+/** Each copy with its path in creaseui. */
+const copies = ['apps', 'examples', 'packages/create-hyper-effect/template'].flatMap(group =>
+  (group.endsWith('template') ? [group] : readdirSync(join(root, group)).map(workspace => `${group}/${workspace}`))
+    .map(workspace => `${workspace}/src/crease`)
     .filter(dir => existsSync(join(root, dir)))
-    .flatMap(dir => readdirSync(join(root, dir)).filter(file => file.endsWith('.ts')).map(file => join(dir, file))),
+    .flatMap(dir => filesUnder(dir).map(copy => ({ copy, source: `effect-ui/src/${copy.slice(dir.length + 1)}` }))),
 )
 
 const problems = []
 const differences = {}
 let identical = 0
-for (const copy of copies.sort()) {
-  const name = copy.split('/').at(-1)
+for (const { copy, source: path } of copies.sort((a, b) => a.copy.localeCompare(b.copy))) {
   const local = normalize(readFileSync(join(root, copy), 'utf8'))
-  const source = await upstream(`src/ui/${name}`)
+  const source = await upstream(path)
   const recorded = record.differences[copy]
   if (source !== undefined && normalize(source) === local) {
     identical += 1
     if (recorded !== undefined) problems.push(`${copy}: matches creaseui now; drop it from upstream.json`)
     continue
   }
-  const reason = recorded?.reason ?? (source === undefined ? 'not in creaseui src/ui' : 'unrecorded')
+  const reason = recorded?.reason ?? (source === undefined ? 'not in creaseui effect-ui/src' : 'unrecorded')
   differences[copy] = { reason, sha256: hash(local) }
   if (recorded === undefined) problems.push(`${copy}: ${source === undefined ? 'not in creaseui' : 'differs from creaseui'} and is not recorded`)
   else if (recorded.sha256 !== hash(local)) problems.push(`${copy}: changed since its difference was recorded (${recorded.reason})`)
 }
 for (const copy of Object.keys(record.differences)) {
-  if (!copies.includes(copy)) problems.push(`${copy}: recorded in upstream.json but no longer exists`)
+  if (!copies.some(entry => entry.copy === copy)) problems.push(`${copy}: recorded in upstream.json but no longer exists`)
 }
 
 console.log(`creaseui ${record.commit.slice(0, 8)}: ${copies.length} copies, ${identical} identical, ${Object.keys(differences).length} differ`)
