@@ -94,6 +94,24 @@ const bodyOf = (batch: { i: number; b: Array<Outbound> }): { body: BodyInit; typ
   return { body: form, type: undefined }
 }
 
+// A worker can lose its connection after applying a batch. Keep the same
+// batch number and finish this request before sending any later batch.
+const eventRetryDelays = [150, 300, 600, 1200, 2400, 4800]
+const postBatch = async (endpoint: string, request: RequestInit): Promise<Response | undefined> => {
+  for (let attempt = 0; endpointNow() === endpoint; attempt++) {
+    let response: Response | undefined
+    try {
+      response = await fetch(endpoint, request)
+    } catch (error) {
+      if (attempt === eventRetryDelays.length) throw error
+    }
+    const delay = eventRetryDelays[attempt]
+    if (response !== undefined && (delay === undefined || ![502, 503, 504].includes(response.status))) return response
+    await response?.body?.cancel().catch(() => undefined)
+    await new Promise(resolve => setTimeout(resolve, delay))
+  }
+}
+
 const send = async (): Promise<void> => {
   if (sending || queue.length === 0) return
   const endpoint = endpointNow()
@@ -122,12 +140,13 @@ const send = async (): Promise<void> => {
   let applied = false
   try {
     const { body, type } = bodyOf({ i: id, b: batch })
-    const response = await fetch(endpoint, {
+    const response = await postBatch(endpoint, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Datastar-Request': 'true', ...(type === undefined ? {} : { 'Content-Type': type }) },
       body,
     })
+    if (response === undefined || endpointNow() !== endpoint) return
     // 410: the session is gone (and has no snapshot); 200: the server sends
     // the page elsewhere (signed out). A reload shows what is right now.
     applied = response.status === 204

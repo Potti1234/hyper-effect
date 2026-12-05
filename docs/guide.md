@@ -25,7 +25,7 @@ npm run check:admin-nodes  # two admin processes on one Postgres: live changes, 
 npm run perf:load -- 200 1 15   # load test: pages, changes per second, seconds
 ```
 
-`check:cluster`, `check:admin-nodes` and the load test have not been run again since the move from Foldkit to Effect UI. The rest pass; see [the porting plan](../prototypes/effect-ui/PORT-PLAN.md).
+`check:admin-nodes` and the load test still need to be rerun on Effect UI. See [the porting plan](../prototypes/effect-ui/PORT-PLAN.md).
 
 Running it behind a proxy, on several machines, with compression and Postgres: [docs/deployment.md](deployment.md).
 
@@ -198,7 +198,7 @@ start(Kit, Map)
 - **A registry of Mounts by name.** The server renders a Mount as data on an element (`data-eui-mount`: its name and arguments), and the browser has to find the Mount definition from that name. Effect UI 4.2 has no such lookup, so the patch makes every Mount definition register itself under its name when its module loads (`Mount.js`). It also hands a host that runs Mounts elsewhere the stream of the Mount's changed arguments, so the server can send new arguments to a Mount running in the browser (`internal/mountRun.js`).
 - **A fix to the kit Menu.** A menu with `highlightItemOnHover: false` still bound `pointerenter` and `pointerleave` on its items. The handlers return nothing, so in a browser that costs nothing; through a server every hover became a post (`kit/Menu.js` and its source).
 
-The patch is applied by `patch-package` (the root `postinstall`). An app outside this repository needs it too until the same changes are in Effect.
+The root `postinstall` applies the patch with `patch-package`. `create-hyper-effect` copies the patch and adds a `postinstall` for standalone apps. Apps assembled directly from the packages must apply it to their installed copy of Effect.
 
 ### Framework files
 

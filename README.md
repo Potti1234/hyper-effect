@@ -10,7 +10,7 @@ No client state to sync, no API layer, no JSON contract between front and back: 
 
 ## Quick start
 
-Requires Node 22.19+ (and Docker only for the Postgres checks).
+Use Node 26 for the full workspace and its checks. Core and the generated starter support Node 22.19+. The Postgres checks use Docker.
 
 ```sh
 npm install
@@ -89,7 +89,7 @@ Unit and property tests run with `npm test`. Browser checks drive Chromium (Play
 | `npm run perf:load -- 200 1 15` | load test: pages, changes per second, seconds (`perf:profile` adds a CPU profile) |
 | `cd apps/<app> && npm run check` | each app's own browser check (needs that app's `npm start`) |
 | `npm run lint` | ESLint (typescript-eslint) over packages, apps and examples |
-| `npm run check:pack` | builds the packages, stages them as published and imports every entry point from `dist` under plain Node |
+| `npm run check:pack` | stages the compiled packages, imports their server entries under Node and bundles the browser entry |
 | `npm run check:create` | after `check:pack`: `npm create hyper-effect` from the packed tarballs in an empty directory, then install, typecheck and test the app |
 | `npm run check:crease` | compares the crease copies (`src/crease`) with creaseui's Effect UI sources at the commit in `tools/crease/upstream.json` |
 
@@ -110,9 +110,9 @@ Check artefacts (screenshots, logs, profiles) go to `output/`, which is git-igno
 
 **The move to Effect UI:** the Foldkit version's browser checks pass unchanged or with small, recorded adaptations (Dispatch 24/24, admin 24/24, inputs 6/6, restart 4/4, starter 11/11, linear-clone 53/53, jellyware 53/53 and its extensions 110/110). See [the porting plan](prototypes/effect-ui/PORT-PLAN.md).
 
-**Not yet run again on Effect UI:** the multi-core router (`check:cluster`), two admin processes on Postgres (`check:admin-nodes`), the SQL snapshot store's tests, the load test.
+**Still to rerun on Effect UI:** two admin processes on Postgres (`check:admin-nodes`), the SQL snapshot store's tests, and the load test.
 
-**Still open:** the Effect patch upstream (a registry of Mounts by name and a fix to the kit Menu; until then a published app has to apply it too); new performance measurements (the numbers in [performance](docs/performance.md) are from the Foldkit version); snapshots smaller than the whole Model; API freeze (see [releasing](docs/releasing.md)); Datastar without `'unsafe-eval'`. Not yet tested: Safari and mobile browsers, Caddy, HTTP/3, Redis, server hardware.
+**Still open:** Effect UI support for remote Mounts and the kit Menu fix (the generator currently installs the patch); a public snapshot restore API; new performance measurements (the numbers in [performance](docs/performance.md) are from the Foldkit version); snapshots smaller than the whole Model; API freeze (see [releasing](docs/releasing.md)); Datastar without `'unsafe-eval'`. Not yet tested: Safari and mobile browsers, Caddy, HTTP/3, Redis, server hardware.
 
 ## License
 

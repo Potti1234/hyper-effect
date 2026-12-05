@@ -20,6 +20,7 @@ const cookieValue = (header, name) =>
 export const startBalancer = ({ port, upstreams, mode }) => {
   let turn = 0
   const counts = upstreams.map(() => 0)
+  const sessionPosts = upstreams.map(() => 0)
   // Upstreams that refused a connection lately are skipped for a while.
   const downUntil = upstreams.map(() => 0)
   const isDown = index => downUntil[index] > Date.now()
@@ -35,6 +36,9 @@ export const startBalancer = ({ port, upstreams, mode }) => {
   const forward = (request, response, index, attempt) => {
     const upstream = upstreams[index]
     counts[index] += 1
+    if (request.method === 'POST' && request.url?.startsWith('/_hyper/') && request.url.includes('/s/')) {
+      sessionPosts[index] += 1
+    }
     const proxied = http.request(
       { host: '127.0.0.1', port: upstream, method: request.method, path: request.url, headers: request.headers },
       upstreamResponse => {
@@ -51,9 +55,8 @@ export const startBalancer = ({ port, upstreams, mode }) => {
       if (!response.headersSent) downUntil[index] = Date.now() + 5000
       // The upstream is down: try the next one (the request body is gone for
       // a POST that already streamed it, so only bodiless retries are safe).
-      // A POST gets its connection reset rather than a 502: Datastar retries
-      // a failed request, not an error status, and the retry finds a live
-      // upstream.
+      // A failed POST gets its connection reset so the browser can resend
+      // the original batch to a live upstream.
       if (attempt + 1 < upstreams.length && !response.headersSent && request.method === 'GET') {
         forward(request, response, (index + 1) % upstreams.length, attempt + 1)
       } else {
@@ -72,5 +75,5 @@ export const startBalancer = ({ port, upstreams, mode }) => {
     forward(request, response, index, 0)
   })
   server.listen(port)
-  return { counts, close: () => new Promise(resolve => server.close(resolve)) }
+  return { counts, sessionPosts, close: () => new Promise(resolve => server.close(resolve)) }
 }

@@ -5,7 +5,7 @@
   "description": "Extensions for hyper-effect apps: loaded, swapped and unloaded while the app runs, on Graft's dynamic layers.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.19"
+    "node": ">=26"
   },
   "type": "module",
   "exports": {
@@ -14,6 +14,7 @@
     "./island-host": "./src/islands/host.ts"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

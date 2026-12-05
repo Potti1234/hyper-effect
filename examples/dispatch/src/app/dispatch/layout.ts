@@ -15,14 +15,12 @@ import { PRESENCE_SAMPLE, Presence } from './store'
  *  show a few names (yourself first) and a count. */
 const SHOWN_ON_DUTY = 5
 
-const shownOnDuty = (config: Readonly<{ me: string; online: ReadonlyArray<string> }>) => {
-  const others = config.online.filter(name => name !== config.me)
-  const me = config.online.includes(config.me) ? [config.me] : []
-  return [...me, ...others].slice(0, SHOWN_ON_DUTY)
-}
-
-export const header = <Msg>(h: Html.H<Msg>, config: Readonly<{ me: string; online: ReadonlyArray<string> }>) =>
-  h.header
+export const header = <Msg>(h: Html.H<Msg>, { me, online }: Readonly<{ me: string; online: ReadonlyArray<string> }>) => {
+  const names = new Set(online)
+  const count = names.size
+  const own = names.delete(me) ? [me] : []
+  const visible = [...own, ...names].slice(0, SHOWN_ON_DUTY)
+  return h.header
     .class('flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-3 sm:px-6')
     .attr('id', 'page-header')
     .children(
@@ -34,11 +32,11 @@ export const header = <Msg>(h: Html.H<Msg>, config: Readonly<{ me: string; onlin
       ),
       h.div.class('flex flex-wrap items-center gap-2 text-sm text-muted-foreground').children(
         h.span.class('hidden sm:inline').children('On duty:'),
-        shownOnDuty(config).map(name =>
-          Badge(h, { variant: name === config.me ? 'default' : 'secondary', children: [name] }).key(`on-duty-${name}`),
+        visible.map(name =>
+          Badge(h, { variant: name === me ? 'default' : 'secondary', children: [name] }).key(`on-duty-${name}`),
         ),
-        config.online.length > SHOWN_ON_DUTY
-          ? h.span.class('text-xs').children(`+${config.online.length - SHOWN_ON_DUTY} more`)
+        count > SHOWN_ON_DUTY
+          ? h.span.class('text-xs').children(`+${count - SHOWN_ON_DUTY} more`)
           : undefined,
         // A plain form post: signing out is a navigation, not an event.
         h.form.attrs({ method: 'post', action: '/logout' }).children(
@@ -46,6 +44,7 @@ export const header = <Msg>(h: Html.H<Msg>, config: Readonly<{ me: string; onlin
         ),
       ),
     )
+}
 
 /** Who is on duty, for a page that shows the header: while a browser is
  *  connected, the page's dispatcher is listed (joining is scoped to the

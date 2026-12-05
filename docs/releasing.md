@@ -15,7 +15,7 @@ Everything else in the repository (apps, examples, the root) is private and neve
 1. **Every PR that changes a published package adds a changeset:** `npx changeset`, pick patch/minor, write one line for the changelog. The file goes in `.changeset/` with the PR.
 2. **On `main`, the Release workflow** (`.github/workflows/release.yml`) opens or updates a **Version Packages** PR. That PR bumps the three versions, writes the `CHANGELOG.md` files and deletes the consumed changesets.
 3. **Merging the Version Packages PR publishes.** The workflow runs `npm run release`:
-   - `tools/build/pack.mjs` compiles core and island, stages each package as it is published (exports on `dist/*.js` and `dist/*.d.ts`, no `private`, workspace dependencies pinned to the exact version, the agent skill inside `create-hyper-effect`) and checks every entry point imports under plain node;
+   - `tools/build/pack.mjs` compiles and stages the packages, pins workspace dependencies, and includes the skill and Effect patch in `create-hyper-effect`. It imports the staged server entries under Node and builds the browser entry with the client bundler.
    - `tools/build/publish.mjs` publishes the staged directories in dependency order with provenance, skips versions already on npm, and puts prereleases on the `alpha` dist-tag;
    - changesets/action then pushes the tags (from the `CHANGESETS_OUTPUT` events `publish.mjs` writes) and creates the GitHub releases.
 
@@ -29,15 +29,19 @@ In the workspace, `package.json` exports keep pointing at `src/*.ts` and the pac
 
 Core and island run on Effect UI, which ships inside `effect` and is marked unstable. Their peer range covers one Effect minor (`~4.2.0`), and each Effect minor needs a hyper-effect release.
 
-Effect UI needs a patch (`patches/effect+4.2.0.patch`, applied by `patch-package` on install; see [guide.md](guide.md#the-effect-patch)). The repository applies it, but a package cannot patch its consumer's `effect`. Until the changes are in Effect itself, an app outside this repository has to apply the same patch. Apps made by `create-hyper-effect` do not do this yet.
+Effect UI needs a patch applied by `patch-package` on install. The monorepo and standalone apps from `create-hyper-effect` apply it through their own `postinstall`. Apps assembled directly from the packages need to apply the patch themselves. [The Effect patch](guide.md#the-effect-patch)
 
 ## Checks
 
 | Command | What it checks |
 | --- | --- |
-| `npm run check:pack` | build, stage, import every entry point under node, `npm pack` (in CI) |
-| `npm run check:create` | after `check:pack`: creates an app from the packed tarballs in an empty directory outside the monorepo, installs it, typechecks, tests and builds its CSS (in CI) |
+| `npm run check:pack` | build, stage, import the server entries under Node, bundle the browser entry, and run `npm pack` |
+| `npm run check:create` | create a standalone app from the tarballs, verify the Effect patch, typecheck, test, and build CSS |
 | `node tools/build/publish.mjs --dry-run` | after `check:pack` on a versioned tree: what `npm publish` would upload |
+
+## Jellyware preview
+
+`npm run check:pack` builds the Jellyware tarball and checks its entry points. Jellyware remains outside the automatic release group until its first npm publication and trusted publisher setup. Its package README describes the temporary Graft peer override required in consuming apps.
 
 ## npm setup
 

@@ -9,7 +9,7 @@ import { nodeOfPath } from '@hyper-effect/core'
      takes over both): a session must never move again just because a
      replacement worker started, or two processes would hold it.
    - A session request whose process fails before answering gets its
-     connection reset, not a 502: Datastar retries a failed request (after
+     connection reset, not a 502: the hyper-effect client retries a failed request (after
      1 s, doubling), but takes an error status as final. An event is answered
      only once it is durable (`durableEvents`), so a retry loses nothing and
      applies nothing twice.

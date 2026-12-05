@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Schema as S } from 'effect'
 import { UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlServer } from 'effect/ui/html'
 
 import * as Hyper from '@hyper-effect/core'
 import { openPage, serve } from '@hyper-effect/core/testing'
@@ -10,6 +10,7 @@ import { Input } from '@/crease/ui/input'
 
 import * as Board from '@/app/dispatch/board'
 import * as Greeter from '@/app/greeter'
+import { header } from '@/app/dispatch/layout'
 
 import { services, signIn } from './helpers'
 
@@ -26,6 +27,22 @@ const tagOf = (html: string, pattern: RegExp): string => {
 const events = (tag: string): unknown => JSON.parse((tag.match(/data-eui-on="([^"]*)"/)?.[1] ?? '{}').replace(/&quot;/g, '"'))
 
 describe('crease on the server', () => {
+  it('shows each on-duty callsign once when it has multiple sessions', async () => {
+    const Header = Html.component({
+      name: 'PresenceHeader',
+      model: S.Null,
+      message: S.Never,
+    }).make({
+      init: () => null,
+      update: $ => $.model,
+      view: h => header(h, { me: 'Observer', online: ['One', 'One', 'Two', 'One', 'Observer', 'Observer'] }),
+    })
+    const { html } = await Effect.runPromise(HtmlServer.renderToHtml(Header, {}))
+    assert.lengthOf(html.match(/>One</g) ?? [], 1)
+    assert.lengthOf(html.match(/>Observer</g) ?? [], 1)
+    assert.notInclude(html, 'more</span>')
+  })
+
   it('renders crease components with their events as data', async () => {
     const server = serve(Greeter.page)
     try {

@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { npm } from './npm.mjs'
 
 /* Builds the publishable packages and stages them as npm will publish them.
    In the workspace, core's and island's exports point at src/*.ts (tsx, Vite
@@ -10,10 +12,10 @@ import { fileURLToPath } from 'node:url'
    - points exports at the compiled dist/*.js and dist/*.d.ts;
    - drops `private`, scripts and devDependencies;
    - pins workspace dependencies (`*`) to the sibling's exact version.
-   Each staged entry is then imported with plain node, so a missing extension
-   or a source-only import fails here, not for a user. create-hyper-effect
-   gets the agent skill (`skill/`), which it copies into apps created outside
-   the monorepo. `tools/build/publish.mjs` publishes the staged directories.
+   Staged server entries are imported with plain Node and the browser entry
+   goes through the client bundler. create-hyper-effect ships the agent skill
+   and Effect patch for apps outside the monorepo.
+   `tools/build/publish.mjs` publishes the staged directories.
    Output: output/pack/<package>/ and output/pack/*.tgz. */
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -22,6 +24,7 @@ const out = join(root, 'output', 'pack')
 const packages = [
   { dir: 'core', build: true },
   { dir: 'island', build: true },
+  { dir: 'jellyware', build: true },
   { dir: 'create-hyper-effect', build: false },
 ]
 
@@ -74,7 +77,8 @@ for (const { dir, build } of packages) {
   } else {
     for (const file of manifest.files) cpSync(join(source, file), join(staged, file), { recursive: true })
     cpSync(join(root, '.claude', 'skills', 'hyper-effect'), join(staged, 'skill'), { recursive: true })
-    next.files = [...manifest.files, 'skill']
+    cpSync(join(root, 'patches'), join(staged, 'patches'), { recursive: true })
+    next.files = [...manifest.files, 'skill', 'patches']
   }
   for (const file of ['README.md', 'LICENSE']) {
     const from = existsSync(join(source, file)) ? join(source, file) : join(root, file)
@@ -83,18 +87,24 @@ for (const { dir, build } of packages) {
   writeFileSync(join(staged, 'package.json'), `${JSON.stringify(next, null, 2)}\n`)
 
   if (build) {
-    symlinkSync(staged, join(out, 'node_modules', ...manifest.name.split('/')), 'dir')
-    for (const target of Object.values(next.exports)) {
-      execFileSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(join(staged, target.default))})`], {
+    symlinkSync(staged, join(out, 'node_modules', ...manifest.name.split('/')), process.platform === 'win32' ? 'junction' : 'dir')
+    for (const [name, target] of Object.entries(next.exports)) {
+      const entry = JSON.stringify(pathToFileURL(join(staged, target.default)).href)
+      const checkEntry = dir === 'core' && name === './client'
+        ? `import { Effect } from 'effect';
+           import { clientBundle } from './dist/client-build.js';
+           await Effect.runPromise(clientBundle({ entry: ${JSON.stringify(join(staged, target.default))} }, '/datastar.js'))`
+        : `await import(${entry})`
+      execFileSync(process.execPath, ['--input-type=module', '-e', checkEntry], {
         cwd: staged,
         stdio: 'inherit',
       })
     }
   }
-  execFileSync('npm', ['pack', '--silent', '--pack-destination', out], { cwd: staged, stdio: ['ignore', 'inherit', 'inherit'] })
+  npm(['pack', '--silent', '--pack-destination', out], { cwd: staged, stdio: ['ignore', 'inherit', 'inherit'] })
   console.log(
     build
-      ? `packed ${manifest.name}@${manifest.version}: ${Object.keys(next.exports).length} entry points import under node`
+      ? `packed ${manifest.name}@${manifest.version}: verified ${Object.keys(next.exports).length} entry points`
       : `packed ${manifest.name}@${manifest.version}`,
   )
 }

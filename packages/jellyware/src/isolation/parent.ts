@@ -1,7 +1,7 @@
 import { type ChildProcess, fork } from 'node:child_process'
 import { mkdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
@@ -12,7 +12,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { clientPath, type Options, PageHost, type PageRoute, StylesheetChanges } from '@hyper-effect/core'
 
 import { Badge, Contributions, NavEntry, SlotContent } from '../contributions.ts'
-import { background } from '../graft.ts'
+import { background, type Mounting } from '../graft.ts'
 import { ExtensionData, SqlValueSchema } from '../data.ts'
 import { ExtensionSettings, type SettingValue } from '../settings.ts'
 import { type Handler, type Peer, decodeOrDie, make } from './bridge.ts'
@@ -76,11 +76,12 @@ export type IsolationOptions = Readonly<{
   deadline?: Duration.Input
 }>
 
-const CHILD_RUNTIME = fileURLToPath(new URL('./child.ts', import.meta.url))
-const EXTENSION_API = fileURLToPath(new URL('../api.ts', import.meta.url))
+const moduleExtension = extname(fileURLToPath(import.meta.url))
+const CHILD_RUNTIME = fileURLToPath(new URL(`./child${moduleExtension}`, import.meta.url))
+const EXTENSION_API = fileURLToPath(new URL(`../api${moduleExtension}`, import.meta.url))
 /** The browser side of islands, which an extension's island contract
  *  imports (the alias above would map it under api.ts). */
-const ISLAND_BROWSER = fileURLToPath(new URL('../islands/browser.ts', import.meta.url))
+const ISLAND_BROWSER = fileURLToPath(new URL(`../islands/browser${moduleExtension}`, import.meta.url))
 /** What Node needs from the environment on every platform. */
 const BASE_ENVIRONMENT = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR']
 
@@ -157,7 +158,7 @@ const bundle = (entry: string, servicesModule: string, outfile: string, tsconfig
           {
             name: 'hydrate-run',
             setup: builder => {
-              builder.onLoad({ filter: /[\\/]core[\\/]src[\\/]restore\.ts$/ }, () => ({
+              builder.onLoad({ filter: /[\\/]core[\\/](?:src[\\/]restore\.ts|dist[\\/]restore\.js)$/ }, () => ({
                 contents: `export { hydrating } from ${JSON.stringify(slash(hydrateRunPath()))}`,
                 loader: 'ts',
               }))
@@ -260,7 +261,7 @@ export const isolatedExtension = (
     islands: Readonly<Record<string, string>>
     options: IsolationOptions
   }>,
-) =>
+): Layer.Layer<never, string, PageHost | Contributions | KeyValueStore.KeyValueStore | ExtensionSettings | ExtensionData | Mounting> =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const { id, options } = input

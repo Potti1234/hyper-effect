@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, openSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -9,10 +9,10 @@ import { secrets } from '../secrets.mjs'
 import { startBalancer } from './balancer.mjs'
 
 /* Experiment 5, part 2: two Dispatch nodes behind a load balancer, sharing
-   one snapshot store (the same `.hyper-sessions` directory).
+   one temporary snapshot store.
 
-   1. Round-robin: a page's requests are spread over both nodes. Expected to
-      break: two nodes serve one session at once and diverge.
+   1. Round-robin: both nodes receive one session's events. Snapshots can
+      mask missed updates, but this arrangement provides no session affinity.
    2. Sticky (by cookie): a browser stays on its node. Its node is killed
       mid-session; the balancer moves the browser to the other node, which
       restores the session from the shared snapshot.
@@ -38,12 +38,13 @@ const check = (name, ok, detail = '') => {
 const finding = (name, detail) => console.log(`NOTE ${name} (${detail})`)
 
 mkdirSync(join(root, 'output'), { recursive: true })
+const snapshots = mkdtempSync(join(root, 'output', 'cluster-sessions-'))
 
 const startNode = port => {
   const log = openSync(join(root, 'output', `cluster-node-${port}.log`), 'w')
   return spawn(process.execPath, ['--import', 'tsx', 'src/main.ts'], {
     cwd: app,
-    env: { ...process.env, ...secrets, PORT: String(port), NODE_ENV: 'production' },
+    env: { ...process.env, ...secrets, DISPATCH_SESSIONS_DIR: snapshots, PORT: String(port), NODE_ENV: 'production' },
     stdio: ['ignore', log, log],
   })
 }
@@ -52,15 +53,6 @@ const stopNode = node => {
   if (node.exitCode !== null) return
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(node.pid), '/T', '/F'], { stdio: 'ignore' })
   else node.kill('SIGKILL')
-}
-
-/** Kills whatever process listens on `port`. */
-const killPort = port => {
-  if (process.platform === 'win32') {
-    spawnSync('powershell', ['-NoProfile', '-Command', `(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue).OwningProcess | Select-Object -Unique | ForEach-Object { Stop-Process -Id $_ -Force -Confirm:$false }`], { stdio: 'ignore' })
-  } else {
-    spawnSync('sh', ['-c', `kill -9 $(lsof -t -i:${port}) 2>/dev/null`], { stdio: 'ignore' })
-  }
 }
 
 const waitFor = async port => {
@@ -97,7 +89,6 @@ const clickAndConfirm = async (page, id) => {
     .catch(() => false)
 }
 
-rmSync(join(app, '.hyper-sessions'), { recursive: true, force: true })
 const nodes = NODES.map(startNode)
 await Promise.all(NODES.map(waitFor))
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
@@ -115,7 +106,8 @@ try {
       'round-robin: clicks that showed on the page',
       `${confirmed}/${rows.length}; requests per node ${balancer.counts.join(' / ')}`,
     )
-    check('round-robin breaks sessions, as expected (two nodes serve one session)', confirmed < rows.length)
+    check('round-robin sends the same session’s events to both nodes', balancer.sessionPosts.every(count => count > 0),
+      balancer.sessionPosts.join(' / '))
     await context.close()
     await balancer.close()
   }
@@ -158,7 +150,7 @@ try {
     nodes.forEach(stopNode)
     const primary = spawn(process.execPath, ['--import', 'tsx', 'src/cluster.ts'], {
       cwd: app,
-      env: { ...process.env, ...secrets, PORT: String(PORT), WORKERS: '2', NODE_ENV: 'production', HYPER_METRICS: '1' },
+      env: { ...process.env, ...secrets, DISPATCH_SESSIONS_DIR: snapshots, PORT: String(PORT), WORKERS: '2', NODE_ENV: 'production', HYPER_METRICS: '1' },
       stdio: ['ignore', openSync(join(root, 'output', 'cluster-router.log'), 'w'), openSync(join(root, 'output', 'cluster-router.log'), 'a')],
     })
     try {
@@ -170,22 +162,26 @@ try {
       }
       const { context, page, errors } = await signIn(browser, 'Dispatcher R')
       const endpoint = await page.evaluate(() =>
-        document.querySelector('#hyper-control')?.getAttribute('data-signals:_he'),
+        document.querySelector('#hyper-control')?.getAttribute('data-hyper-endpoint'),
       )
       const node = endpoint?.match(/\/s\/([a-z0-9]+)\./)?.[1]
       const workers = await (await fetch(`${base}/_hyper/cluster`)).json()
       const owner = workers.find(worker => worker.node === node)
       check('router: the session id names its worker', owner !== undefined, `${node} on :${owner?.port}`)
+      if (owner === undefined) throw new Error('The board session has no worker')
 
       await clickAndConfirm(page, 'INC-103')
       await page.getByLabel('What happened?').pressSequentially('Typed before the crash', { delay: 15 })
 
       // Lossless failover: the worker dies right after answering a click (no
-      // quiet second for a snapshot). The click carries the unsent draft.
-      const clickToken = Buffer.from(JSON.stringify({ _tag: 'ClickedIncident', id: 'INC-105' })).toString('base64url')
-      const answered = page.waitForResponse(
-        response => response.request().method() === 'POST' && (response.request().postData() ?? '').includes(clickToken),
-      )
+      // quiet second for a snapshot).
+      const clickNode = Number(await page.locator('#row-INC-105').getAttribute('data-eui-n'))
+      const answered = page.waitForResponse(response => {
+        const request = response.request()
+        if (request.method() !== 'POST' || new URL(request.url()).pathname !== endpoint) return false
+        if (!request.headers()['content-type']?.startsWith('application/json')) return false
+        return request.postDataJSON()?.b?.some(event => event.n === clickNode && event.e === 'click') === true
+      })
       await page.locator('#row-INC-105').click()
       check('router: the click is answered', (await answered).status() === 204)
       let reconnected = page.waitForRequest(request => request.url().includes('/stream'), { timeout: 30000 }).then(() => true).catch(() => false)
@@ -224,7 +220,7 @@ try {
       await page
         .waitForFunction(() => document.querySelector('#row-INC-106')?.getAttribute('aria-pressed') === 'true', null, { timeout: 15000 })
         .catch(() => {})
-      finding('router: event requests that failed in the second crash (and were retried)', String(failedPosts))
+      finding('router: event requests that failed in the second crash', String(failedPosts))
       check('router: the click in flight during the crash was retried and applied', (await selected(page)) === 'row-INC-106', await selected(page))
       // Once the replacement is up (it compiles on start and takes the CPU).
       for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -237,12 +233,12 @@ try {
       await context.close()
     } finally {
       stopNode(primary)
-      for (const port of [PORT + 1, PORT + 2]) killPort(port)
     }
   }
 } finally {
   await browser.close()
   nodes.forEach(stopNode)
+  rmSync(snapshots, { recursive: true, force: true, maxRetries: 5 })
 }
 
 const failed = results.filter(result => !result.ok).length

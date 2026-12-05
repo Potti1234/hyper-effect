@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { npm } from './npm.mjs'
 
 /* Publishes the directories `tools/build/pack.mjs` staged, in dependency
    order, skipping any version already on npm (so a rerun after a partial
@@ -21,7 +22,7 @@ const isDryRun = process.argv.includes('--dry-run')
 
 const isPublished = (name, version) => {
   try {
-    return execFileSync('npm', ['view', `${name}@${version}`, 'version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === version
+    return npm(['view', `${name}@${version}`, 'version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === version
   } catch {
     return false
   }
@@ -37,7 +38,7 @@ for (const dir of dirs) {
   }
   const prerelease = version.match(/-([a-z]+)/)?.[1]
   const tag = prerelease ?? 'latest'
-  execFileSync('npm', ['publish', '--access', 'public', '--tag', tag, ...(isDryRun ? ['--dry-run'] : [])], {
+  npm(['publish', '--access', 'public', '--tag', tag, ...(isDryRun ? ['--dry-run'] : [])], {
     cwd: staged,
     stdio: 'inherit',
   })

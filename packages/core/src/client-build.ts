@@ -48,7 +48,9 @@ export type ClientOptions =
       readonly path: string
     }
 
-export const DEFAULT_ENTRY = fileURLToPath(new URL('./client/default.ts', import.meta.url))
+export const DEFAULT_ENTRY = fileURLToPath(
+  new URL(`./client/default${extname(fileURLToPath(import.meta.url))}`, import.meta.url),
+)
 
 /** Every file of every client built in this process, by name. */
 const files = new Map<string, ClientFile>()
