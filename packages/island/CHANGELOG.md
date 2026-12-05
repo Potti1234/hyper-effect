@@ -1,5 +1,12 @@
 # @hyper-effect/island
 
+## 0.2.0-next.0
+
+### Patch Changes
+
+- Updated dependencies [[`142c788`](https://github.com/Potti1234/hyper-effect/commit/142c788b6c4380eb4b7df44320de0e08b8a9f39f)]:
+  - @hyper-effect/core@0.2.0-next.0
+
 ## 0.1.2
 
 ### Patch Changes
