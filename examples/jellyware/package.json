@@ -19,8 +19,8 @@
   "dependencies": {
     "@effect/platform-browser": "4.2.0",
     "@effect/platform-node": "4.2.0",
-    "@hyper-effect/core": "0.1.2",
-    "@hyper-effect/island": "0.1.2",
+    "@hyper-effect/core": "0.2.0-next.0",
+    "@hyper-effect/island": "0.2.0-next.0",
     "@hyper-effect/jellyware": "0.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

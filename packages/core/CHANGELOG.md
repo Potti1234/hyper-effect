@@ -1,5 +1,11 @@
 # @hyper-effect/core
 
+## 0.2.0-next.0
+
+### Minor Changes
+
+- [#17](https://github.com/Potti1234/hyper-effect/pull/17) [`142c788`](https://github.com/Potti1234/hyper-effect/commit/142c788b6c4380eb4b7df44320de0e08b8a9f39f) Thanks [@Potti1234](https://github.com/Potti1234)! - Run pages and browser islands on Effect UI. The release includes the renderer host, browser mount bridge, and standalone generator support for the required Effect patch. Apps using Foldkit must migrate their pages and islands to Effect UI.
+
 ## 0.1.2
 
 ### Patch Changes
