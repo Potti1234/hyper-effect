@@ -20,6 +20,7 @@ import {
 } from '@hyper-effect/jellyware'
 
 import { principal, requireUser } from './auth'
+import { DashboardBlocks } from './dashboards/blocks'
 import { Member, type Role, isClosed } from './domain'
 import { Viewers, Workspace, type WorkspaceState } from './store'
 import { type NavCounts, sidebar } from './view/shell'
@@ -116,6 +117,12 @@ export const issueBadges = <R>(
 ): Effect.Effect<void, never, Contributions | Scope.Scope | R> =>
   Contributions.use(contributions => contributions.badges({ slot: ISSUES_BADGES, id, content: () => badges }))
 
+/** Blocks for the dashboards (/dashboards): a description for the
+ *  catalog and a content Stream per member and settings. */
+export const DASHBOARD_BLOCKS = DashboardBlocks.name
+
+export { type BlockContent, type BlockListItem, type BlockTone, type DashboardBlock, dashboardBlock } from './dashboards/blocks'
+
 /** One way an extension can change the app. */
 export type Customization = Readonly<{
   id: string
@@ -169,6 +176,15 @@ export const CUSTOMIZATIONS: ReadonlyArray<Customization> = [
     slot: ISSUES_BADGES,
     how: "Show badges with `issueBadges(id, Stream<ReadonlyArray<Badge>>)` from `#app/extensions`; a badge is `{ target: issueId, label, tone }`, tone one of neutral, info, success, warning, danger. Badges are the same for every member. `stale/` is the reference.",
     example: "Show a red badge 'Overdue' on urgent issues that have been open for more than three days.",
+  },
+  {
+    id: DASHBOARD_BLOCKS,
+    title: 'Dashboard blocks',
+    where: "In the catalog of the dashboards (Add block), and on every dashboard a member adds them to.",
+    seeAt: '/dashboards',
+    slot: DASHBOARD_BLOCKS,
+    how: "Add a block type with `dashboardBlock({ type, label, description, topic, icon, size: { w, h }, limits?, options?, preview, content })` from `#app/extensions`. `type` is unique: prefix it with the extension's id. The dashboard draws the content, on the server: `content({ memberId, config })` returns a Stream of `BlockContent` that emits at once and on every change, one of `{ _tag: 'Stat', value, label, detail, tone }`, `{ _tag: 'List', items: [{ label, detail, href }], empty }`, `{ _tag: 'Table', columns, rows, empty }`, `{ _tag: 'Chart', kind: 'line' | 'area' | 'bar', label, x, series, stacked, unit }` (the chart widget), `{ _tag: 'Text', text }` or `{ _tag: 'Failed', message }`. `options` are settings in the block's menu, each `{ id, label, choices: [{ value, label }], default }`; `config` has the chosen value of each. `preview` is what the catalog shows. Sizes are in square grid cells (dashboards have 2 to 6 columns). Raise `version` when options change. `pulse/` is the reference.",
+    example: 'Add a dashboard block that lists the urgent issues of a team, with the team as a setting.',
   },
   {
     id: 'settings',
@@ -290,7 +306,7 @@ export const shellChanges = (memberId: string): Stream.Stream<Shell, never, Work
 
 /** The app's frame around an extension page: the sidebar, with `active`
  *  highlighted, and `content` beside it. */
-export const frame = <Msg>(h: Html.H<Msg>, shell: Shell, active: string, ...content: ReadonlyArray<View.Content<Msg>>) =>
+export const frame = <Msg, R = never>(h: Html.H<Msg>, shell: Shell, active: string, ...content: ReadonlyArray<View.Content<Msg, R>>) =>
   h.div
     .attr('id', 'app')
     .class('flex h-screen overflow-hidden bg-background text-foreground', shell.me.isDark && 'dark')

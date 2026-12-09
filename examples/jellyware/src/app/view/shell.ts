@@ -171,6 +171,12 @@ export const sidebar = <Msg>(h: Html.H<Msg>, props: SidebarProps<Msg>) => {
             icon: Icon(h, { name: "layout-grid", className: "size-4" }),
             isActive: props.active === "/issues",
           }),
+          navLink(h, {
+            href: "/dashboards",
+            label: "Dashboards",
+            icon: Icon(h, { name: "layout-dashboard", className: "size-4" }),
+            isActive: props.active === "/dashboards",
+          }),
           sectionHeading(h, "Your teams"),
           TEAMS.flatMap((team) => [
             h.div

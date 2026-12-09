@@ -1,0 +1,7 @@
+{
+  "id": "pulse",
+  "name": "Pulse",
+  "version": "1",
+  "entry": "extension.ts",
+  "description": "Dashboard blocks: the open issues nobody is assigned to, and how many issues each team created per week."
+}

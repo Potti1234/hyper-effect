@@ -3,8 +3,20 @@ import tseslint from 'typescript-eslint'
 /* Lint for the TypeScript sources (npm run lint). Type checking stays with
    tsc (npm run typecheck); these are the rules tsc does not cover. */
 export default tseslint.config(
-  // src/ui holds creaseui registry copies, linted in creaseui itself.
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/public/**', '**/src/ui/**', '**/src/crease/**', 'output/**', '**/.jellyware/**'] },
+  // src/ui holds creaseui registry copies, linted in creaseui itself. The
+  // dashboard library in examples/jellyware is a copy of effectboard's.
+  {
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/public/**',
+      '**/src/ui/**',
+      '**/src/crease/**',
+      'examples/jellyware/src/{dashboard,grid,api}/**',
+      'output/**',
+      '**/.jellyware/**',
+    ],
+  },
   {
     files: ['packages/*/src/**/*.ts', 'packages/*/test/**/*.ts', 'apps/*/src/**/*.ts', 'apps/*/test/**/*.ts', 'examples/*/src/**/*.ts', 'examples/*/test/**/*.ts'],
     extends: [tseslint.configs.recommended],

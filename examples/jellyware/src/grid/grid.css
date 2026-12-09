@@ -1,0 +1,112 @@
+/* The grid of `GridView.Grid`. Square cells come from the frame's width. */
+.effect-grid-frame {
+  container-type: inline-size;
+}
+
+.effect-grid {
+  --grid-cell: calc((100cqw - (var(--grid-columns) - 1) * var(--grid-gap)) / var(--grid-columns));
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--grid-rows), var(--grid-row-height, var(--grid-cell)));
+  grid-auto-rows: var(--grid-row-height, var(--grid-cell));
+  gap: var(--grid-gap);
+}
+
+/* While editing, the free cells show as tiles. */
+.effect-grid[data-editing] {
+  background-image: linear-gradient(
+    color-mix(in oklch, var(--muted, #f4f4f5) 70%, transparent),
+    color-mix(in oklch, var(--muted, #f4f4f5) 70%, transparent)
+  );
+  background-size: var(--grid-cell) var(--grid-row-height, var(--grid-cell));
+  background-repeat: space;
+  border-radius: calc(var(--radius, 0.5rem) + 2px);
+}
+
+.effect-grid-item {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.effect-grid-item[data-gesture="move"] {
+  z-index: 20;
+  translate: var(--grid-drag-x, 0px) var(--grid-drag-y, 0px);
+  opacity: 0.92;
+  filter: drop-shadow(0 12px 24px rgb(0 0 0 / 0.16));
+}
+
+.effect-grid-item:is([data-gesture="e"], [data-gesture="s"], [data-gesture="se"]) {
+  z-index: 20;
+  justify-self: start;
+  align-self: start;
+  width: var(--grid-resize-w, 100%);
+  height: var(--grid-resize-h, 100%);
+}
+
+.effect-grid[data-gesture] {
+  user-select: none;
+}
+
+.effect-grid[data-gesture="move"] {
+  cursor: grabbing;
+}
+
+.effect-grid-placeholder {
+  z-index: 1;
+  border: 2px dashed color-mix(in oklch, var(--primary, #18181b) 45%, transparent);
+  border-radius: var(--radius, 0.5rem);
+  background: color-mix(in oklch, var(--primary, #18181b) 6%, transparent);
+}
+
+.effect-grid-empty {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  display: grid;
+  place-items: center;
+}
+
+.effect-grid-resize {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+
+.effect-grid-resize[data-edge="e"] {
+  top: 12px;
+  right: -6px;
+  bottom: 12px;
+  width: 12px;
+  cursor: ew-resize;
+}
+
+.effect-grid-resize[data-edge="s"] {
+  right: 12px;
+  bottom: -6px;
+  left: 12px;
+  height: 12px;
+  cursor: ns-resize;
+}
+
+.effect-grid-resize[data-edge="se"] {
+  right: -4px;
+  bottom: -4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.effect-grid-resize[data-edge="se"]::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted-foreground, #71717a);
+  border-bottom: 2px solid var(--muted-foreground, #71717a);
+  border-bottom-right-radius: 2px;
+  opacity: 0.6;
+}
+
