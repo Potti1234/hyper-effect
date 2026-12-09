@@ -1,9 +1,9 @@
 {
   "id": "activity",
   "name": "Activity",
-  "version": "1",
+  "version": "2",
   "entry": "extension.ts",
-  "description": "A calendar of the workspace's activity, day by day: hover a day for its changes, click it to list them. The calendar is the extension's own browser code.",
+  "description": "A live Activity dashboard block showing daily changes and moves to Done, plus an interactive calendar on the Activity page.",
   "islands": {
     "calendar": "calendar.island.ts"
   }

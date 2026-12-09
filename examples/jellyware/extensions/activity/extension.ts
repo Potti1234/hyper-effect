@@ -5,6 +5,7 @@ import { Contributions, ExtensionIslands } from '@hyper-effect/jellyware'
 
 import { extension, pageOptions } from '#app/extensions'
 
+import { registerActivityBlock } from './block.ts'
 import { PATH, makePage } from './page.ts'
 
 /* Activity: a page /activity with a calendar of the workspace's activity.
@@ -16,6 +17,7 @@ import { PATH, makePage } from './page.ts'
 export default extension(
   Layer.effectDiscard(
     Effect.gen(function* () {
+      yield* registerActivityBlock
       const islands = yield* ExtensionIslands
       const calendar = yield* islands.src('calendar')
       const pages = yield* PageHost

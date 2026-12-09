@@ -3,11 +3,12 @@ import { Effect, Layer, Stream } from 'effect'
 import { PageHost } from '@hyper-effect/core'
 import { Contributions, ExtensionData } from '@hyper-effect/jellyware'
 
-import { action, extension, issueSidebar, pageOptions } from '#app/extensions'
+import { action, dashboardBlock, extension, issueSidebar, pageOptions } from '#app/extensions'
 import { Workspace } from '#app/store'
 
 import * as Pinned from './page.ts'
-import { pinsOf, toggle } from './pins.ts'
+import { pinnedBlock } from './block.ts'
+import { pinnedChanges, pinsOf, toggle } from './pins.ts'
 
 /* Pinned issues: a card on every issue page to pin it for oneself, and a
    page /pinned with the member's pins. The pins live in the extension's own
@@ -24,6 +25,23 @@ export default extension(
       yield* pages.mount(Pinned.page, { ...pageOptions, path: Pinned.PATH }).pipe(Effect.provide(Pinned.commands))
       const contributions = yield* Contributions
       yield* contributions.nav({ id: 'pins', label: 'Pinned', href: Pinned.PATH, icon: 'pin' })
+
+      yield* dashboardBlock({
+        type: 'pins.pinned-issues',
+        label: 'Pinned issues',
+        description: 'Your pinned issues, newest pins first. Updates as pins and issues change.',
+        topic: 'Personal',
+        icon: 'pin',
+        keywords: 'pinned bookmarks saved favorites',
+        size: { w: 1, h: 2 },
+        limits: { minW: 1, minH: 1, maxW: 3, maxH: 4 },
+        preview: {
+          _tag: 'List',
+          items: [{ label: 'ENG-7 Flaky upload test', detail: 'Todo', href: null }],
+          empty: '',
+        },
+        content: ({ memberId }) => pinnedChanges(data, workspace, memberId).pipe(Stream.map(pinnedBlock)),
+      })
 
       yield* issueSidebar('pins', ({ issueId, memberId }) =>
         data.changes.pipe(
