@@ -27,7 +27,7 @@ In the workspace, `package.json` exports keep pointing at `src/*.ts` and the pac
 
 0.x releases may still change the API (a minor bump). For a prerelease line again: `npx changeset pre enter <tag>` in a PR; `tools/build/publish.mjs` publishes any prerelease version on the dist-tag named in it.
 
-Core and island run on Effect UI, which ships inside `effect` and is marked unstable. Their peer range covers one Effect minor (`~4.2.0`), and each Effect minor needs a hyper-effect release.
+Core and island run on Effect UI, which ships inside `effect` and is marked unstable. Their peer range covers one Effect minor (`~4.2.1`, from the patch release that ships what they need), and each Effect minor needs a hyper-effect release.
 
 Effect UI needs a patch applied by `patch-package` on install. The monorepo and standalone apps from `create-hyper-effect` apply it through their own `postinstall`. Apps assembled directly from the packages need to apply the patch themselves. [The Effect patch](guide.md#the-effect-patch)
 

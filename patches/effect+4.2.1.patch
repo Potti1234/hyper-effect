@@ -1,0 +1,18 @@
+diff --git a/node_modules/effect/dist/ui/Mount.js b/node_modules/effect/dist/ui/Mount.js
+index a35dabd..7b8e5fa 100644
+--- a/node_modules/effect/dist/ui/Mount.js
++++ b/node_modules/effect/dist/ui/Mount.js
+@@ -235,6 +235,13 @@ const define = (name, options, stream, run) => {
+   Object.defineProperty(factory, "name", {
+     value: name
+   });
++  // Prototype patch: a registry of mount definitions by name, so a host whose
++  // mounts run elsewhere (a server session driving a browser) can find the
++  // body a mount names. Names are not unique in Effect 4.2, so each name keeps a list.
++  const registry = globalThis[Symbol.for("effect/ui/Mount/registry")] ??= new Map();
++  const named = registry.get(name);
++  if (named === undefined) registry.set(name, [factory]);
++  else named.push(factory);
+   return Object.assign(factory, {
+     [DefinitionTypeId]: DefinitionTypeId,
+     args: argsSchema

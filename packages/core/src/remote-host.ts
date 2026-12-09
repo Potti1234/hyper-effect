@@ -478,10 +478,9 @@ export const make = (containerId: string): RemoteHost => {
     elements: [Html.name],
     controlled: CONTROLLED,
     // Each mount runs in the browser. This stand-in lives as long as the
-    // mount: it publishes the mount on its node, follows its args (the
-    // `changes` parameter comes from the prototype patch) and takes it off
-    // the node when the renderer interrupts it.
-    runsMounts: ((record: Renderer.HostMount<SNode>, send: (result: unknown) => Effect.Effect<void>, changes?: Stream.Stream<unknown>) =>
+    // mount: it publishes the mount on its node, follows its args and takes
+    // it off the node when the renderer interrupts it.
+    runsMounts: ((record: Renderer.HostMount<SNode>, send: (result: unknown) => Effect.Effect<void>, changes: Stream.Stream<unknown>) =>
       Effect.gen(function* () {
         const node = record.node
         if (node.kind !== 'element') return yield* Effect.never
@@ -500,17 +499,15 @@ export const make = (containerId: string): RemoteHost => {
             schedule()
           }),
         )
-        if (changes !== undefined) {
-          yield* Stream.runForEach(changes, args =>
-            Effect.sync(() => {
-              const encoded = encode(args)
-              if (json(encoded) === json(mount.encodedArgs)) return
-              mount.encodedArgs = encoded
-              markSelf(node)
-              schedule()
-            }),
-          )
-        }
+        yield* Stream.runForEach(changes, args =>
+          Effect.sync(() => {
+            const encoded = encode(args)
+            if (json(encoded) === json(mount.encodedArgs)) return
+            mount.encodedArgs = encoded
+            markSelf(node)
+            schedule()
+          }),
+        )
         return yield* Effect.never
       }).pipe(Effect.scoped)) as Renderer.Host<SNode>['runsMounts'],
     commit: schedule,
