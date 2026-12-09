@@ -1,5 +1,11 @@
 # @hyper-effect/core
 
+## 0.2.0-next.1
+
+### Patch Changes
+
+- [`3f5544c`](https://github.com/Potti1234/hyper-effect/commit/3f5544cc6584d5a8a4f824dfc42bcff4cbf14ea5) Thanks [@Potti1234](https://github.com/Potti1234)! - Require Effect 4.2.1. It ships two of the three changes the Effect patch made (the arguments stream for mounts that run elsewhere, and kit menus that bind no hover listeners without hover highlighting), so `patches/effect+4.2.1.patch` keeps only the registry of Mounts by name.
+
 ## 0.2.0-next.0
 
 ### Minor Changes

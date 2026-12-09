@@ -1,6 +1,6 @@
 {
   "name": "@hyper-effect/island",
-  "version": "0.2.0-next.0",
+  "version": "0.2.0-next.1",
   "private": true,
   "description": "Effect UI components that run in the browser inside a hyper-effect page: the Schema contract, the Mount that runs them and the server view.",
   "license": "MIT",
@@ -29,7 +29,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hyper-effect/core": "0.2.0-next.0"
+    "@hyper-effect/core": "0.2.0-next.1"
   },
   "peerDependencies": {
     "effect": "~4.2.1"
