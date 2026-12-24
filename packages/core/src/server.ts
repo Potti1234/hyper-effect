@@ -33,6 +33,7 @@ import { matchPath, type Page, type PageRequest, type PageServices } from './pag
 import type * as RemoteHost from './remote-host.ts'
 import * as Security from './security.ts'
 import * as Session from './session.ts'
+import { SessionIndex } from './session-index.ts'
 
 /** What a request carries for authentication. */
 export type RequestContext = Pick<PageRequest, 'cookies' | 'headers' | 'visitorId'>
@@ -577,7 +578,7 @@ export const servedPage = <Props, R, Events>(
       const trustProxy = options.trustProxy ?? 0
       const csp = options.contentSecurityPolicy ?? {}
 
-      const sessions = new Map<string, Entry<Props>>()
+      const sessions = new SessionIndex<Entry<Props>>()
       /** Page buckets per client address. */
       const clients = new Map<string, Security.Bucket>()
       Metrics.registerProgram(program.name, () => {
@@ -700,7 +701,7 @@ export const servedPage = <Props, R, Events>(
 
       const close = (id: string, entry: Entry<Props>) =>
         Effect.gen(function* () {
-          sessions.delete(id)
+          sessions.delete(id, entry)
           entry.closed = true
           if (entry.snapshots !== undefined) yield* Fiber.interrupt(entry.snapshots)
           yield* entry.session.close
@@ -720,7 +721,7 @@ export const servedPage = <Props, R, Events>(
               const { state, position } = entry.session.snapshot()
               const url = entry.session.request().url
               entry.closed = true
-              sessions.delete(id)
+              sessions.delete(id, entry)
               yield* entry.session.close
               yield* writeSnapshot(entry.session.id, {
                 visitorId: entry.visitorId,
@@ -747,10 +748,8 @@ export const servedPage = <Props, R, Events>(
        *  oldest session (a forgotten tab) before a new one opens. */
       const makeRoomFor = (visitorId: string) =>
         Effect.gen(function* () {
-          const own = [...sessions].filter(([, entry]) => entry.visitorId === visitorId)
-          if (own.length < limits.sessionsPerVisitor) return
-          const [oldestId, oldest] = own.reduce((a, b) => (a[1].createdAt <= b[1].createdAt ? a : b))
-          yield* close(oldestId, oldest)
+          const oldest = sessions.oldestAtLimit(visitorId, limits.sessionsPerVisitor)
+          if (oldest !== undefined) yield* close(oldest[0], oldest[1])
         })
 
       const register = (
