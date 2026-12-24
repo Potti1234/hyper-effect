@@ -2,24 +2,13 @@
    instance's Model intact (the open dialog, the typed draft, the open select)?
 
    Snapshot: a MessageLog sink keeps the latest Model per instance path.
-   Restore: mount again with the internal `hydrating(state)` and no DOM
-   adoption, so the host builds fresh nodes from the restored Models. */
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-
+   Restore: Renderer.hydrate builds fresh nodes from the restored Models. */
 import { Effect, Exit, Schema, Scope } from 'effect'
 import { MessageLog, Renderer } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { App } from '../src/app.ts'
 import * as RemoteHost from '../src/remote-host.ts'
-
-// effect's exports map hides internals; resolve the file next to its entry.
-const effectDist = dirname(createRequire(import.meta.url).resolve('effect/ui'))
-const hydrateRun: { hydrating: (state: Renderer.State) => unknown } = await import(
-  pathToFileURL(join(effectDist, 'internal', 'hydrateRun.js')).href
-)
 
 interface Live {
   readonly component: { readonly model: Schema.Top }
@@ -56,10 +45,11 @@ const start = (state?: Renderer.State) => {
   const remote = RemoteHost.make('eui-root')
   const snapshot = snapshotLog()
   const scope = Scope.makeUnsafe()
-  const options: Record<string, unknown> = { head: false }
-  if (state !== undefined) options['hydrate'] = hydrateRun.hydrating(state)
+  const render = state === undefined
+    ? Renderer.mount(App, PROPS, remote.container, { head: false })
+    : Renderer.hydrate(App, { props: PROPS, container: remote.container, state, head: false })
   return Effect.runPromise(
-    Renderer.mount(App, PROPS, remote.container, options as never).pipe(
+    render.pipe(
       Effect.provide(Renderer.layer(remote.host)),
       Effect.provideService(Html.Host, remote.htmlHost),
       Effect.provideService(HtmlSubscription.GlobalEvents, remote.globalEvents),

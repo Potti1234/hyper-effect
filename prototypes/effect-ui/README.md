@@ -2,13 +2,13 @@
 
 This prototype checks whether Effect UI kit components that need the browser can run with their state on the server, without islands, while Datastar keeps driving the page.
 
-It is standalone: its own `package.json`, outside the npm workspaces, on `effect@4.2.0`. The rest of the repository stays on Effect 4.1 with Foldkit. Only Datastar's vendored bundle is shared with `packages/core`.
+The prototype uses `effect@4.2.2` and has its own lockfile outside the npm workspaces. It shares the browser Mount plugin and Datastar bundle with `packages/core`.
 
 ## Run it
 
 ```sh
 cd prototypes/effect-ui
-npm install          # applies patches/effect+4.2.0.patch
+npm ci
 npm start            # builds dist/client.js, serves http://localhost:4310
 ```
 
@@ -42,7 +42,7 @@ What only a browser can do is written on the elements and picked up by Datastar 
 |---|---|
 | `data-eui-on` | `BrowserHost.setEvents` with stand-in handlers. BrowserHost builds Effect UI's plain payloads; they are posted to the session in order and dispatched to the real handler there. |
 | `data-eui-props` | `BrowserHost.setProp` + `commit`: `value`, `checked`, `open`, `popoverOpen`. |
-| `data-eui-mount` | Runs the named kit mount from the patched registry, publishes new args to it, posts its results. The server's mount stand-in passes the results to the renderer. |
+| `data-eui-mount` | Runs the named kit mount from the client registry, publishes new args to it, posts its results. The server's mount stand-in passes the results to the renderer. |
 | `data-eui-listen` | Document and window listeners through `HtmlSubscription.GlobalEvents`, on their own hidden element next to the root. |
 | `datastar-eui-attrs` SSE event | Attribute lists for elements whose own attributes changed. |
 | `datastar-eui-commands` SSE event | `focus`, `blur`, `scrollIntoView`, `select`, `requestSubmit`, `showPicker` through `BrowserHost.htmlHost`, and the ack of the last post batch. |
@@ -82,21 +82,9 @@ So after a press (key, click, pointer down or up), until the page settles, keys 
 
 The client sets the typed value as the element's controlled value before BrowserHost restores it, and ignores the server's `value` while its own input events are unanswered. Once they are answered, the server's value applies again.
 
-## The patch
+## Browser Mounts and restore
 
-`patches/effect+4.2.0.patch` changes two places in `effect@4.2.0`:
-
-1. `Mount.make` and `Mount.makeStream` register each definition under its name in a global registry, so the browser can find the body of a mount the server names. Most kit mounts are module-private (`TrackSelect`, `TrackMenu`, ...).
-2. A host whose `runsMounts` is a function gets the mount's `changes` stream as a third argument, so a mount that runs elsewhere can follow its args.
-
-Names are not unique: `TrackSwipe` (Drawer, Swipe), `TrackViewport` (Toast, internal viewport) and `TrackIndicator` (RadioGroup, Tabs) are each defined twice. Both sides tell them apart by name plus the sorted field names of their args.
-
-Upstream asks, to replace the patch and the internals used:
-
-- A public way to look up a mount definition by a unique name.
-- `changes` passed to a `runsMounts` function.
-- A public, side-effect-free way for a host to ask a handler whether it produces a message for a payload, covering `Layered` handlers. The probe in `remote-host.ts` reads `Layered.layers`, which is internal.
-- A public restore: `Renderer.mount` with per-instance state, as `hydrateRun.hydrating` does (deep import in `scripts/restore.ts`), and a public way to read each instance's Model for a snapshot (the prototype uses a `MessageLog` sink).
+The shared client plugin collects kit and application Mounts when their modules load. The browser matches the name and argument fields, since different kit components can use the same name. Effect supplies argument changes through `runsMounts` and restores saved Models through `Renderer.hydrate`.
 
 ## Verified (2026-12-04)
 

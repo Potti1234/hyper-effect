@@ -131,7 +131,7 @@ Open:
 - The default client bundle (the whole kit) is about 340 KB gzipped.
 - A soft navigation to a page with another client bundle would start a second client.
 - Dispatch's `cluster.ts` typechecks but has not been run.
-- An app generated outside the monorepo gets plain `effect@4.2.0`, without the patch core needs (the mount registry, the kit Menu fix). Until the patch is upstream, a release would have to ship it (patch-package and a `postinstall` in the template).
+- Resolved in the Effect 4.2.2 upgrade. Generated apps use the same browser Mount plugin as the monorepo.
 - Dispatch imports `parse5` without declaring it. Admin's `auth.ts` comment still names Foldkit's `ClientMessage`.
 - An island bundle of a jellyware extension is about 165 KB gzipped (Foldkit: about 100 KB).
 - The workshop snapshots its whole Model, the open settings form included (Foldkit's `snapshotDeps` saved `editing` too).

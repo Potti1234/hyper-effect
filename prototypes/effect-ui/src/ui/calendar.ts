@@ -352,7 +352,6 @@ export const calendarView = <Msg>(
                   month
                     .day({
                       date,
-                      unavailable: calendar.unavailable(date),
                       element: h.button
                         .key(iso)
                         .class(styles.day)

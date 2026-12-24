@@ -2,7 +2,10 @@
 // imported from /datastar.js, so the plugins register with the same instance.
 import { build } from 'esbuild'
 
+import { mountPlugin } from '../../packages/core/src/mount-plugin.ts'
+
 await build({
+  plugins: [mountPlugin],
   entryPoints: ['src/client.ts'],
   bundle: true,
   format: 'esm',

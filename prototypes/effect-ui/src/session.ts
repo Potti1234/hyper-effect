@@ -5,28 +5,11 @@
    This is what replaces packages/core's Foldkit session. The HTTP side
    (page, stream and event routes, limits, snapshot storage) stays with the
    server; it talks to a session through this interface. */
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-
 import { Effect, Exit, Schema, Scope } from 'effect'
 import { type Component, MessageLog, Renderer } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import * as RemoteHost from './remote-host.ts'
-
-// ---------------------------------------------------------------------------
-// Restore: Effect UI's internal hydration state, without DOM adoption
-// ---------------------------------------------------------------------------
-
-/* `hydrating(state)` makes a mount start every instance from its entry in
-   `state` instead of `init`. The remote host has no `hydration`, so nothing
-   is adopted: the host builds fresh nodes from the restored Models.
-   Upstream ask: a public restore. effect's exports map hides internals, so
-   the file is resolved next to `effect/ui`. */
-const hydrateRun: { hydrating: (state: Renderer.State) => unknown } = await import(
-  pathToFileURL(join(dirname(createRequire(import.meta.url).resolve('effect/ui')), 'internal', 'hydrateRun.js')).href
-)
 
 // ---------------------------------------------------------------------------
 // Types
@@ -128,7 +111,7 @@ const CONTAINER_ID = 'hyper-root'
 /** Mounts `component` for one page. The returned session owns its scope:
     `close` ends it. Services the component needs come from `R`. */
 export const make = <Props, R>(
-  component: Component.Any & { readonly name: string },
+  component: Component.Members<string, Props, any, any, any, R, any, any>,
   id: string,
   start: Start<Props>,
 ): Effect.Effect<Session<Props>, never, R> =>
@@ -141,9 +124,16 @@ export const make = <Props, R>(
     const onEvent = start.onEvent
     // Root events can arrive inside an update; hand them over after it.
     if (onEvent !== undefined) options['onEmit'] = (event: unknown) => queueMicrotask(() => onEvent(event))
-    if (start.state !== undefined) options['hydrate'] = hydrateRun.hydrating(start.state as Renderer.State)
     const context = yield* Effect.context<R>()
-    const root = yield* (Renderer.mount(component as never, start.props as never, remote.container, options as never) as Effect.Effect<
+    const render = start.state === undefined
+      ? Renderer.mount(component, start.props as never, remote.container, options)
+      : Renderer.hydrate(component, {
+          ...options,
+          props: start.props as never,
+          container: remote.container,
+          state: start.state,
+        })
+    const root = yield* (render as Effect.Effect<
       Renderer.Root<unknown, unknown, Props>,
       never,
       Renderer.Renderer | Html.Host | Scope.Scope

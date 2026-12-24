@@ -11,7 +11,7 @@
    - data-eui-props  BrowserHost.setProp + commit: value, checked, open
                      ("modal" shows a modal dialog), popoverOpen
    - data-eui-mount  runs the named kit mount (TrackSelect, TrackDialog, ...)
-                     from the patched registry, follows its args, posts
+                     from the client registry, follows its args, posts
                      its results
    - data-eui-listen document/window listeners the session subscribed to
 
@@ -19,19 +19,16 @@
    and requestSubmit through BrowserHost.htmlHost after the patch. */
 // @ts-expect-error -- served by the prototype server, not resolved by TypeScript
 import { attribute, watcher } from '/datastar.js'
+// @ts-expect-error -- provided by the browser build
+import { registry as mounts } from 'hyper-effect:mounts'
 import { Effect, Fiber, ManagedRuntime, PubSub, Schema, Stream } from 'effect'
 import { BrowserHost, HtmlSubscription } from 'effect/ui/html'
 // The kit components this app uses. Evaluating them registers their mounts;
 // a real build would generate this list from the pages.
 import * as Kit from 'effect/ui/kit'
 
-// Evaluating the kit registers its mount definitions (prototype patch).
-const registry = (globalThis as any)[Symbol.for('effect/ui/Mount/registry')] as
-  | Map<string, ReadonlyArray<any>>
-  | undefined
-if (registry === undefined || Object.keys(Kit).length === 0) {
-  throw new Error('eui: the mount registry is missing; is the effect patch applied?')
-}
+const registry: ReadonlyMap<string, ReadonlyArray<any>> = mounts
+if (!registry.size || !Object.keys(Kit).length) throw new Error('eui: no kit mounts in the client')
 
 const host = BrowserHost.makeHost(document)
 const htmlHost = BrowserHost.htmlHost
