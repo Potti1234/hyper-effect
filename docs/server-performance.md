@@ -1,7 +1,8 @@
 # Session admission and server linting
 
-Each program maintains an index of sessions by ID and a second map for each
-visitor. An ordinary page open now checks that visitor's session count. At
+Each program maintains an index of sessions by ID. The visitor index keeps
+a single page ID for a visitor with one page and switches to a map when a
+second opens. It switches back when just one remains. At
 the limit it scans only their entries to select the oldest page. Equal
 timestamps retain insertion order. Cleanup drops empty maps, and a delayed
 close cannot remove a newer registration from the index. The extra references
@@ -24,6 +25,20 @@ over three passes after warmup on Windows, Node 26.12.1.
 These are synthetic lookups. The benchmark excludes session creation,
 snapshot writes, actual eviction and HTTP. The limits and cleanup schedule
 are unchanged. Simultaneous opens can still race while building a session.
+
+## Single-page visitors
+
+Run `node --expose-gc tools/perf/session-memory.mjs` to measure the retained
+heap of the indexes alone. Each sample starts with the same page objects
+already allocated. Median of five samples after warmup, Windows Node 26.12.1,
+20,000 live pages. These are heap deltas after explicit garbage collection,
+excluding session contents and the rest of the server.
+
+| Pages per visitor | Always using maps | Single ID for one page |
+| ---: | ---: | ---: |
+| 1 | 5,388 KiB | 1,796 KiB |
+| 2 | 3,145 KiB | 3,149 KiB |
+| 16 | 1,587 KiB | 1,587 KiB |
 
 ## Matching page aliases
 

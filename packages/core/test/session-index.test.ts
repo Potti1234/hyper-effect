@@ -19,6 +19,27 @@ describe('per-visitor page index', () => {
     assert.isUndefined(sessions.oldestAtLimit('b', 1))
   })
 
+  it('preserves one-tab limits and insertion order when visitors open and close more tabs', () => {
+    const sessions = new SessionIndex<ReturnType<typeof page>>()
+    const first = page('a', 1)
+    const replacement = page('a', 2)
+    sessions.set('one', first)
+    sessions.set('one', replacement)
+    sessions.delete('one', first)
+    assert.deepStrictEqual(sessions.oldestAtLimit('a', 1), ['one', replacement])
+    const second = page('a', 2)
+    sessions.set('two', second)
+    assert.deepStrictEqual(sessions.oldestAtLimit('a', 2), ['one', replacement])
+    sessions.delete('one', replacement)
+    assert.isUndefined(sessions.oldestAtLimit('a', 2))
+    assert.deepStrictEqual(sessions.oldestAtLimit('a', 1), ['two', second])
+    sessions.set('one', first)
+    assert.deepStrictEqual(sessions.oldestAtLimit('a', 2), ['one', first])
+    sessions.delete('two', second)
+    sessions.delete('one', first)
+    assert.isUndefined(sessions.oldestAtLimit('a', 1))
+  })
+
   it('replaces restored entries without stale closes removing a newer registration', () => {
     const sessions = new SessionIndex<ReturnType<typeof page>>()
     const old = page('a', 1)
