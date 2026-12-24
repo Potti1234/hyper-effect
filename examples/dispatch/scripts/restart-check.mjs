@@ -56,11 +56,14 @@ await page.waitForFunction(() => document.querySelector('#row-INC-103')?.getAttr
 await page.getByLabel('What happened?').pressSequentially('Half-written report', { delay: 20 })
 await page.waitForTimeout(1600) // debounced post + snapshot debounce
 
-stopServer(server)
+// Retries can get a 503 while the new process starts. Wait for the
+// restored stream before checking the page or sending the next click.
 const reconnect = page
-  .waitForRequest(request => request.url().includes('/stream'), { timeout: 30000 })
+  .waitForResponse(response => response.url().includes('/stream') && response.status() === 200 &&
+    response.headers()['content-type']?.startsWith('text/event-stream'), { timeout: 30000 })
   .then(() => true)
   .catch(() => false)
+stopServer(server)
 await page.waitForTimeout(1000)
 server = startServer()
 await waitForServer()
