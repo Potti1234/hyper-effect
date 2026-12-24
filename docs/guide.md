@@ -4,7 +4,7 @@ The full reference: how the pieces fit together, the mechanisms that keep it cor
 
 The Elm architecture on the server, on Effect. A page is an Effect UI component (Model, Message, `update`, `view`, Commands, Subscriptions) whose renderer runs in a server session, one per open page. The browser runs Datastar and a small client: it posts the events the view binds and morphs in what changed. What only a browser can do (open a popover, move focus, run a map) runs there as a **Mount**. A part that needs its own state in the browser is an **island**: an Effect UI component that runs in the browser and talks to its page through two Schemas.
 
-hyper-effect needs `effect@4.2.0` with the patch in `patches/effect+4.2.0.patch`, applied by `patch-package` when you run `npm install`. See [The Effect patch](#the-effect-patch).
+hyper-effect needs `effect@4.2.1` with the patch in `patches/effect+4.2.1.patch`, applied by `patch-package` when you run `npm install`. See [The Effect patch](#the-effect-patch).
 
 ```sh
 npm install
@@ -193,10 +193,12 @@ start(Kit, Map)
 
 ### The Effect patch
 
-`patches/effect+4.2.0.patch` changes two things in `effect@4.2.0`:
+`patches/effect+4.2.1.patch` changes one thing in `effect@4.2.1`: **a registry of Mounts by name.** The server renders a Mount as data on an element (`data-eui-mount`: its name and arguments), and the browser has to find the Mount definition from that name. Effect UI 4.2 has no such lookup, so the patch makes every Mount definition register itself under its name when its module loads (`Mount.js`).
 
-- **A registry of Mounts by name.** The server renders a Mount as data on an element (`data-eui-mount`: its name and arguments), and the browser has to find the Mount definition from that name. Effect UI 4.2 has no such lookup, so the patch makes every Mount definition register itself under its name when its module loads (`Mount.js`). It also hands a host that runs Mounts elsewhere the stream of the Mount's changed arguments, so the server can send new arguments to a Mount running in the browser (`internal/mountRun.js`).
-- **A fix to the kit Menu.** A menu with `highlightItemOnHover: false` still bound `pointerenter` and `pointerleave` on its items. The handlers return nothing, so in a browser that costs nothing; through a server every hover became a post (`kit/Menu.js` and its source).
+The patch for 4.2.0 made two more changes, which Effect 4.2.1 now ships itself:
+
+- **Arguments for Mounts that run elsewhere.** A host that runs Mounts elsewhere gets the stream of a Mount's changed arguments (`runsMounts`' `changes`), so the server can send new arguments to a Mount running in the browser.
+- **The kit Menu without hover highlighting** binds no `pointerenter` and `pointerleave` on its items. Through a server, every hover had become a post.
 
 The root `postinstall` applies the patch with `patch-package`. `create-hyper-effect` copies the patch and adds a `postinstall` for standalone apps. Apps assembled directly from the packages must apply it to their installed copy of Effect.
 

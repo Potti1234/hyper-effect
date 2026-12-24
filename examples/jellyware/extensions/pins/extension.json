@@ -1,9 +1,9 @@
 {
   "id": "pins",
   "name": "Pinned issues",
-  "version": "1",
+  "version": "2",
   "entry": "extension.ts",
-  "description": "Each member pins issues from the issue page and finds them on a page of their own.",
+  "description": "Each member pins issues from the issue page and finds them on their Pinned page or in a live Pinned issues dashboard block.",
   "migrations": [
     "CREATE TABLE pins (member_id TEXT NOT NULL, issue_id TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY (member_id, issue_id))"
   ]

@@ -1,5 +1,10 @@
 {
   "repository": "Potti1234/creaseui",
   "commit": "1af12fe7081037b912cad48b29f03979ade4c4a1",
-  "differences": {}
+  "differences": {
+    "examples/jellyware/src/crease/ui/select.ts": {
+      "reason": "The check of the selected option is the check icon, not a ✓ glyph, and options stay on one line: creaseui 134a6877 and e1513d85, ported to this commit (no IconSvg here). Drop it when the pin moves past them.",
+      "sha256": "c1a6517eebefa83e"
+    }
+  }
 }

@@ -32,12 +32,12 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "effect": "~4.2.0"
+    "effect": "~4.2.1"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.2.0",
-    "@effect/sql-pg": "4.2.0",
-    "effect": "4.2.0"
+    "@effect/platform-node": "4.2.1",
+    "@effect/sql-pg": "4.2.1",
+    "effect": "4.2.1"
   },
   "dependencies": {
     "esbuild": "^0.28.2"

@@ -17,19 +17,19 @@
     "check": "node scripts/check.mjs"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.2.0",
-    "@effect/platform-node": "4.2.0",
+    "@effect/platform-browser": "4.2.1",
+    "@effect/platform-node": "4.2.1",
     "@hyper-effect/core": "0.2.0-next.0",
     "@hyper-effect/island": "0.2.0-next.0",
     "@hyper-effect/jellyware": "0.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "effect": "4.2.0",
+    "effect": "4.2.1",
     "maplibre-gl": "^6.15.0",
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.0",
+    "@effect/vitest": "4.2.1",
     "@tailwindcss/cli": "^4.3.1",
     "@types/node": "^22.0.0",
     "playwright": "1.62.1",

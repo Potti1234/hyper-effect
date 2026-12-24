@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './grid/grid.css';
 
 @custom-variant dark (&:is(.dark *));
 @source '../src';

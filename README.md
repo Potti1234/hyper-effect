@@ -6,7 +6,7 @@ A page is an [Effect UI](https://effect.website) component (Model, Message, `upd
 
 No client state to sync, no API layer, no JSON contract between front and back: one component per page, live for every viewer.
 
-> **Status: experimental, 0.x.** Validated by five apps, about 290 tests and browser checks, but the API is not frozen. It needs `effect@4.2.0` with a small patch (`patches/effect+4.2.0.patch`, applied by `patch-package` on install) until the same changes are in Effect. See [where it stands](#project-status).
+> **Status: experimental, 0.x.** Validated by five apps, about 290 tests and browser checks, but the API is not frozen. It needs `effect@4.2.1` with a small patch (`patches/effect+4.2.1.patch`, applied by `patch-package` on install) until the same change is in Effect. See [where it stands](#project-status).
 
 ## Quick start
 
@@ -72,7 +72,7 @@ Shortened from [`apps/starter`](apps/starter), the app `create-hyper-effect` gen
 | [`.claude/skills/hyper-effect`](.claude/skills/hyper-effect/SKILL.md) | Agent skill: architecture, rules, workflow, API map, patterns, pitfalls. |
 | [`docs`](docs) | Guide, roadmap, performance, deployment, compatibility, design proposals. |
 
-All workspaces are TypeScript sources run with `tsx` and share one copy of `effect` (4.2.0, patched).
+All workspaces are TypeScript sources run with `tsx` and share one copy of `effect` (4.2.1, patched).
 
 ## Checks
 

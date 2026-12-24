@@ -280,6 +280,58 @@ What is still open from Fractal's list:
 - **The app's types are part of the extension API.** Adding a required field to a type extensions build (Fractal's `Turn`) broke two extensions' tests. Keep new fields optional, and typecheck `extensions/` with the app (both apps' `tsconfig.json` include it).
 - **Facades are the app's work.** An extension in its own process reaches only the members of the app's services listed in `remote.ts`; everything an extension page's frame shows must be in them.
 
+## Dashboards with blocks from extensions (built 2026-12-09)
+
+A dashboard is a page where each member arranges blocks on a grid. Here the blocks come from extensions, so the agent can add a block the way it adds a slot card, and a new block reaches open dashboards without a page load.
+
+**The editor is a library, not part of jellyware.** `src/dashboard`, `src/grid` and `src/api` are copied from [effectboard](https://github.com/Potti1234/effectboard), a dashboard editor in Effect UI that depends on neither hyper-effect nor jellyware. It runs here unchanged:
+
+- **On the server:** its update and view run in the page's session like any page.
+- **In the browser:** the grid's gesture tracking is a Mount in the client bundle (`TrackGrid`). The block under the pointer follows it locally. The other blocks making room arrive as morphs.
+- **The library gained one thing for this, which it keeps for any app:** blocks declared as data. A `BlockDescription` gives a block's label, topic, icon, size, limits, options and catalog preview. The app draws every described block with one renderer, from content it streams in per type and configuration (`describedBlocks.contentOf`).
+
+**Blocks as contributions** (`src/app/dashboards/blocks.ts`). `dashboardBlock({ type, label, topic, icon, size, options, preview, content })` from `#app/extensions` fills two data slots:
+
+- `dashboard.blocks` holds the description.
+- `dashboard.block/<type>` holds the content, for a context of the member and the block's options.
+
+Both cross an extension's process as JSON, like every slot. The content is one of the shapes the app draws on the server (`BlockContent`: `Stat`, `List`, `Table`, `Chart` through the chart widget, `Text`, `Failed`). As with slot cards, extension code never runs in the page. The app's own blocks come the same way (`app-blocks.ts`), so the dashboard has no list of blocks of its own. `extensions/pulse` adds two. A "Dashboard blocks" entry in `CUSTOMIZATIONS` tells people and the agent how.
+
+**Loading at once:**
+- **First render:** the page's props wait up to 300 ms for the first content of every block on the dashboard (not shared: a one-off read). The HTML arrives with the blocks filled in, and a block that is late shows as loading.
+- **Afterwards:** the editor follows each block's content through a Subscription (shared between sessions).
+- **Prefetch:** resting on another dashboard's tab prefetches it.
+
+**Each case a block can be in, on open dashboards and in the HTML:**
+- loading, until its first content
+- content the app cannot read
+- a failure the block reports
+- an empty list or table
+- a new version of its extension (the block changes in place)
+- its extension removed or off (an unknown block, kept in its place and saved unchanged, and back with its content when the extension returns)
+- a choice its options no longer have (invalid settings, reset from the block's menu)
+- settings from a newer version (outdated)
+
+**Measured on this machine (one server, Chromium, localhost):**
+- **First render:** the seeded dashboard with five blocks, two of them from `pulse`'s own process, renders with all content in about 120 ms.
+- **One drag:** 9 posts. The blocks making room arrive about 40 ms after the pointer crosses into a new cell.
+- **A new version of `pulse`:** its block renamed on an open dashboard in about 1.3 s.
+- **Removing `pulse`:** its blocks turn into unknown blocks in 0.4 s, and come back with content 1.2 s after it returns. No page load in either case.
+
+Tests:
+- `test/dashboards.test.ts`: the app's blocks; the page over HTTP with a contributed block, a late one and an unknown one; the redirect and 404.
+- `extensions/pulse/extension.test.ts`.
+- effectboard's own tests for the library: described blocks (configuration, versions, the registry, the editor).
+
+- **What is left:**
+  - **Every preview waits a round trip.** Over a real network, the other blocks making room wait for the server. The dragged block itself does not. Reported once per cell, so 20 events a second is not reached by a normal drag.
+  - **Chart heights are estimated.** Grid cells are square and follow the page's width, but a chart's height is in pixels. A chart block is sized for a common width and clipped by its block.
+  - **One set of dashboards for the workspace.** Everyone may edit every dashboard. Drafts are per member, and a save that finds a newer revision is a conflict, as in effectboard.
+  - **Content shapes are fixed.** Anything the six shapes cannot draw needs a new shape in the app. An extension's own islands are not offered in blocks yet.
+  - **"Request a block" is not wired.** It could start a chat with the agent, prefilled with what the member misses.
+  - **Not tried with pi.** The agent's guide describes dashboard blocks, but no real pi run has added one yet.
+  - **The copy is kept by hand.** Unlike crease (`npm run check:crease`), no check compares it with effectboard.
+
 ## The list
 
 Everything left, by size. Items 1 to 8 were done on 2026-11-24, items 9 to 13 on 2026-11-25, item 15 on 2026-11-26, in this order; the sections above describe what each does and what it misses.
@@ -301,6 +353,7 @@ Everything left, by size. Items 1 to 8 were done on 2026-11-24, items 9 to 13 on
 | 11 | **A child process per extension**, with a watchdog: bundled, Node's permission model, the app's services over a channel, pages forwarded. | Done: [extensions in their own process](#extensions-in-their-own-process-built-2026-11-25) |
 | 12 | **Data and migrations for extensions.** A SQLite database per extension, append-only migrations declared in extension.json and checked on a copy before a run goes live, rows through `ExtensionData`. | Done: [data of extensions](#data-of-extensions-built-2026-11-25) |
 | 13 | **Browser code in extensions.** Charts and maps the app ships, and an extension's own islands in sandboxed frames without network, built per version. | Done: [browser code](#browser-code-charts-maps-and-islands-of-extensions-built-2026-11-25) |
+| 17 | **Dashboards with blocks from extensions.** effectboard's editor as a page, blocks as data slots drawn on the server, content in the first render, blocks that change and go with their extension. | Done: [dashboards](#dashboards-with-blocks-from-extensions-built-2026-12-09) |
 | 15 | **What Fractal found.** Data slots, a context on commands, options on runs, runs that carry on after a restart, named outside files, forbidden modules in bundles, no SQLite in extension processes, the checks in the package, shared slot streams. | Done: [found by Fractal](#found-by-fractal-a-bb-replica-built-2026-11-26) |
 
 ### Large

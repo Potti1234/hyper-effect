@@ -12,6 +12,9 @@ import * as Jellyware from '@hyper-effect/jellyware'
 import * as Agent from '@/app/agent'
 import * as Auth from '@/app/auth'
 import * as Commands from '@/app/commands'
+import * as AppBlocks from '@/app/dashboards/app-blocks'
+import * as Dashboards from '@/app/dashboards/page'
+import * as DashboardStore from '@/app/dashboards/store'
 import { importRules } from '@/app/extension-rules'
 import { remoteServices } from '@/app/remote'
 import * as Extensions from '@/app/extensions'
@@ -47,6 +50,7 @@ const appDirectory = fileURLToPath(new URL('..', import.meta.url))
 const extensionsDirectory = join(appDirectory, 'extensions')
 const workDirectory = join(appDirectory, '.jellyware')
 const dataDirectory = join(workDirectory, 'data')
+const dashboardsDirectory = join(workDirectory, 'dashboards')
 
 /** Where extensions run: the page host, the sidebar entries and the
  *  stylesheet, shared by the app's pages and the extensions (one instance
@@ -137,6 +141,9 @@ const Routes = Layer.mergeAll(
   Hyper.layer(Issues.page, { ...page, path: '/team/:team', paths: Issues.paths, prefetch: ['/issue/*'] }),
   Hyper.layer(IssuePage.page, { ...page, path: '/issue/:identifier', prefetch: ['/team/*', '/my-issues', '/issues'] }),
   Hyper.layer(Workshop.page, { ...page, path: Workshop.PATH, paths: Workshop.PATHS }),
+  // Dashboards: blocks from the app and its extensions; resting on another
+  // dashboard's tab prefetches it, rendered with its blocks' content.
+  Hyper.layer(Dashboards.page, { ...page, path: Dashboards.PATH, paths: Dashboards.PATHS, prefetch: ['/dashboards/*'] }),
   HttpRouter.add('GET', '/', HttpServerResponse.redirect('/team/ENG', { status: 303 })),
   Auth.routes,
   // Rebuilt while the server runs (src/app/styles.ts): never from a cache.
@@ -159,6 +166,8 @@ const Routes = Layer.mergeAll(
   // The Commands the pages issue: the issues' (they run extensions' commands
   // too) and the workshop's.
   Layer.provide(Layer.mergeAll(Commands.layer, Workshop.commands)),
+  // The app's own dashboard blocks, registered like an extension's.
+  Layer.provideMerge(AppBlocks.layer),
   Layer.provideMerge(Changes),
   Layer.provideMerge(Host),
 )
@@ -166,6 +175,8 @@ const Routes = Layer.mergeAll(
 HttpRouter.serve(Routes).pipe(
   Layer.provide([
     Store.layer,
+    // Dashboards and members' unsaved drafts, on disk.
+    DashboardStore.layer(dashboardsDirectory),
     // Session snapshots on disk: restart the server and open pages carry on,
     // and a page swapped for a new version of its extension restores them.
     Hyper.fileStore('.hyper-sessions'),
