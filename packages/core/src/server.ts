@@ -29,7 +29,7 @@ import { CLIENT_PATH, clientBundle, clientFile, type ClientFile, type ClientOpti
 import { heartbeat, runOnce } from './datastar.ts'
 import { DATASTAR_INTEGRITY, DATASTAR_SOURCE, DATASTAR_VERSION } from './datastar-bundle.ts'
 import * as Metrics from './metrics.ts'
-import { matchPath, type Page, type PageRequest, type PageServices } from './page.ts'
+import { compilePaths, type Page, type PageRequest, type PageServices } from './page.ts'
 import type * as RemoteHost from './remote-host.ts'
 import * as Security from './security.ts'
 import * as Session from './session.ts'
@@ -591,6 +591,7 @@ export const servedPage = <Props, R, Events>(
         return { sessions: sessions.size, connections, handlerTables: instances, regions: 0 }
       })
       const patterns = [options.path ?? '/', ...(options.paths ?? [])]
+      const matchPath = compilePaths(patterns)
       const idleTimeout = Duration.toMillis(
         Duration.fromInputUnsafe(options.idleTimeout ?? '2 minutes'),
       )
@@ -606,9 +607,7 @@ export const servedPage = <Props, R, Events>(
         visitorId: string,
         request: HttpServerRequest.HttpServerRequest,
       ): Option.Option<PageRequest> =>
-        Option.fromNullishOr(
-          patterns.map(pattern => matchPath(pattern, url.pathname)).find(params => params !== undefined),
-        ).pipe(
+        Option.fromNullishOr(matchPath(url.pathname)).pipe(
           Option.map(params => ({
             url,
             params,

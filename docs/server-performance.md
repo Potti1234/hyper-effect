@@ -25,6 +25,15 @@ These are synthetic lookups. The benchmark excludes session creation,
 snapshot writes, actual eviction and HTTP. The limits and cleanup schedule
 are unchanged. Simultaneous opens can still race while building a session.
 
+## Matching page aliases
+
+The page server splits patterns at registration and groups them by segment
+count. Each request splits its pathname once and returns the first matching
+alias in declaration order. A Windows Node 26.12.1 microbenchmark cycling
+through nine matching paths and one miss 10,000 times measured 141.5 ms
+before and 37.5 ms after, using the median of three passes after warmup.
+The comparison covers only matching and parameter decoding.
+
 ## Shared ESLint rules
 
 `npm run lint` runs ESLint and the plugin's positive and negative examples.

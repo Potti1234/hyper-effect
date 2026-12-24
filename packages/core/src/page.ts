@@ -115,24 +115,31 @@ export const navigationCommands = (navigation: Navigation['Service']) =>
  *  services each session provides itself. */
 export type PageServices<R> = Exclude<R, PageContext | Navigation | PushUrl | ReplaceUrl | LoadUrl>
 
-/** Matches `pathname` against a pattern such as `/incidents/:id`. */
-export const matchPath = (
-  pattern: string,
-  pathname: string,
-): Readonly<Record<string, string>> | undefined => {
-  const patternParts = pattern.split('/').filter(part => part !== '')
-  const pathParts = pathname.split('/').filter(part => part !== '')
-  if (patternParts.length !== pathParts.length) {
+const segments = (path: string) => path.split('/').filter(part => part !== '')
+
+/** Split the route patterns once when the page is registered. Within each
+ * length, declaration order determines the first match. */
+export const compilePaths = (patterns: ReadonlyArray<string>) => {
+  const routes = new Map<number, string[][]>()
+  for (const pattern of patterns) {
+    const parts = segments(pattern)
+    const group = routes.get(parts.length)
+    if (group === undefined) routes.set(parts.length, [parts])
+    else group.push(parts)
+  }
+  return (pathname: string): Readonly<Record<string, string>> | undefined => {
+    const parts = segments(pathname)
+    const candidates = routes.get(parts.length)
+    if (candidates === undefined) return undefined
+    next: for (const pattern of candidates) {
+      const params: Record<string, string> = {}
+      for (const [index, part] of pattern.entries()) {
+        const actual = parts[index] ?? ''
+        if (part.startsWith(':')) params[part.slice(1)] = decodeURIComponent(actual)
+        else if (part !== actual) continue next
+      }
+      return params
+    }
     return undefined
   }
-  const params: Record<string, string> = {}
-  for (const [index, part] of patternParts.entries()) {
-    const actual = pathParts[index] ?? ''
-    if (part.startsWith(':')) {
-      params[part.slice(1)] = decodeURIComponent(actual)
-    } else if (part !== actual) {
-      return undefined
-    }
-  }
-  return params
 }
