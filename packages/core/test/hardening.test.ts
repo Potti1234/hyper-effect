@@ -365,7 +365,9 @@ describe('snapshots', () => {
       // Refused: tampered, or moved to another session's key.
       await write(other.sessionId, sealed)
       assert.strictEqual(await restoresWith({ snapshotSecret: 'first secret' }, other), 410)
-      const flipped = sealed.slice(0, -2) + (sealed.endsWith('A') ? 'B' : 'A') + sealed.slice(-1)
+      const at = Math.floor(sealed.length / 2)
+      const flipped = sealed.slice(0, at) + (sealed[at] === 'A' ? 'B' : 'A') + sealed.slice(at + 1)
+      assert.notStrictEqual(flipped, sealed)
       await write(page.sessionId, flipped)
       assert.strictEqual(await restoresWith({ snapshotSecret: 'first secret' }, page), 410)
 
