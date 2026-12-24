@@ -88,7 +88,7 @@ Unit and property tests run with `npm test`. Browser checks drive Chromium (Play
 | `npm run check:admin-nodes` | two admin processes on one Postgres (`npm run db:start` first) |
 | `npm run perf:load -- 200 1 15` | load test: pages, changes per second, seconds (`perf:profile` adds a CPU profile) |
 | `cd apps/<app> && npm run check` | each app's own browser check (needs that app's `npm start`) |
-| `npm run lint` | ESLint (typescript-eslint) over packages, apps and examples |
+| `npm run lint` | ESLint over packages, apps and examples, plus [shared rule tests](docs/server-performance.md) |
 | `npm run check:pack` | stages the compiled packages, imports their server entries under Node and bundles the browser entry |
 | `npm run check:create` | after `check:pack`: `npm create hyper-effect` from the packed tarballs in an empty directory, then install, typecheck and test the app |
 | `npm run check:crease` | compares the crease copies (`src/crease`) with creaseui's Effect UI sources at the commit in `tools/crease/upstream.json` |

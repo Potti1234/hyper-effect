@@ -1,0 +1,14 @@
+{
+  "name": "@hyper-effect/eslint-plugin",
+  "version": "0.1.0",
+  "description": "Shared server-side Effect and rendering guardrails",
+  "type": "module",
+  "exports": "./index.mjs",
+  "files": [
+    "index.mjs"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "eslint": "^9.0.0 || ^10.0.0"
+  }
+}

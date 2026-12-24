@@ -1,4 +1,5 @@
 import tseslint from 'typescript-eslint'
+import { serverRules } from './tools/eslint/index.mjs'
 
 /* Lint for the TypeScript sources (npm run lint). Type checking stays with
    tsc (npm run typecheck); these are the rules tsc does not cover. */
@@ -17,5 +18,10 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
     },
+  },
+  {
+    ...serverRules,
+    files: ['packages/*/src/**/*.ts', 'apps/*/src/**/*.ts', 'examples/*/src/**/*.ts'],
+    ignores: ['**/client/**', '**/*.client.ts', '**/datastar-bundle.ts'],
   },
 )
