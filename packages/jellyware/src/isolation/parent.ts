@@ -1,7 +1,6 @@
 import { type ChildProcess, fork } from 'node:child_process'
 import { mkdir, rm } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { dirname, extname, join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
@@ -87,13 +86,6 @@ const BASE_ENVIRONMENT = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'T
 
 const slash = (path: string) => path.split('\\').join('/')
 
-/* Core restores a snapshot through Effect UI's internal `hydrateRun.js`,
-   which core's `restore.ts` finds at run time next to `effect/ui` (effect's
-   exports map hides it). The process may read its bundle only, so the
-   bundle replaces that module with a static import of the file, bundled
-   with the same copy of Effect as everything else. */
-const hydrateRunPath = () => join(dirname(createRequire(import.meta.url).resolve('effect/ui')), 'internal', 'hydrateRun.js')
-
 type Metafile = Readonly<{ inputs: Readonly<Record<string, Readonly<{ imports: ReadonlyArray<Readonly<{ path: string; external?: boolean }>> }>>> }>
 
 /** The chain of imports from the bundle's entry to the first forbidden
@@ -154,17 +146,6 @@ const bundle = (entry: string, servicesModule: string, outfile: string, tsconfig
         banner: {
           js: "import { createRequire as __jellywareRequire } from 'node:module'; const require = __jellywareRequire(import.meta.url); const __filename = import.meta.filename; const __dirname = import.meta.dirname;",
         },
-        plugins: [
-          {
-            name: 'hydrate-run',
-            setup: builder => {
-              builder.onLoad({ filter: /[\\/]core[\\/](?:src[\\/]restore\.ts|dist[\\/]restore\.js)$/ }, () => ({
-                contents: `export { hydrating } from ${JSON.stringify(slash(hydrateRunPath()))}`,
-                loader: 'ts',
-              }))
-            },
-          },
-        ],
       })
       const chain = forbiddenChain(result.metafile, forbidden)
       if (chain !== null) {

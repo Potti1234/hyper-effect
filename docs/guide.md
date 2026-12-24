@@ -4,7 +4,7 @@ The full reference: how the pieces fit together, the mechanisms that keep it cor
 
 The Elm architecture on the server, on Effect. A page is an Effect UI component (Model, Message, `update`, `view`, Commands, Subscriptions) whose renderer runs in a server session, one per open page. The browser runs Datastar and a small client: it posts the events the view binds and morphs in what changed. What only a browser can do (open a popover, move focus, run a map) runs there as a **Mount**. A part that needs its own state in the browser is an **island**: an Effect UI component that runs in the browser and talks to its page through two Schemas.
 
-hyper-effect needs `effect@4.2.1` with the patch in `patches/effect+4.2.1.patch`, applied by `patch-package` when you run `npm install`. See [The Effect patch](#the-effect-patch).
+Use `effect@4.2.2` in the app and its browser build. See [browser Mount registration](#browser-mount-registration).
 
 ```sh
 npm install
@@ -191,16 +191,13 @@ start(Kit, Map)
 - **Vite conventions:** the build understands `?worker&url` and CSS imports, as the crease map uses them.
 - **Built elsewhere:** `client: { path }` loads a client built and served by another process. Jellyware's extensions use this, since their processes cannot run esbuild.
 
-### The Effect patch
+### Browser Mount registration
 
-`patches/effect+4.2.1.patch` changes one thing in `effect@4.2.1`: **a registry of Mounts by name.** The server renders a Mount as data on an element (`data-eui-mount`: its name and arguments), and the browser has to find the Mount definition from that name. Effect UI 4.2 has no such lookup, so the patch makes every Mount definition register itself under its name when its module loads (`Mount.js`).
+The server puts a Mount's name and arguments in `data-eui-mount`. The browser looks up the factory by name and the sorted field names of its arguments. Two definitions with the same name should have different argument fields.
 
-The patch for 4.2.0 made two more changes, which Effect 4.2.1 now ships itself:
+The client build wraps `Mount.make` and `Mount.makeStream` to collect the factories when the kit and app modules load. Each bundle has its own registry. Pass the modules to `start(...modules)` to keep them in the bundle. This also covers private kit Mounts such as `TrackSelect`.
 
-- **Arguments for Mounts that run elsewhere.** A host that runs Mounts elsewhere gets the stream of a Mount's changed arguments (`runsMounts`' `changes`), so the server can send new arguments to a Mount running in the browser.
-- **The kit Menu without hover highlighting** binds no `pointerenter` and `pointerleave` on its items. Through a server, every hover had become a post.
-
-The root `postinstall` applies the patch with `patch-package`. `create-hyper-effect` copies the patch and adds a `postinstall` for standalone apps. Apps assembled directly from the packages must apply it to their installed copy of Effect.
+When upgrading an older standalone app, remove the Effect patch file. If it was the only patch, remove the `patch-package` dependency and its install script. Reinstall dependencies and rebuild the client.
 
 ### Framework files
 
@@ -214,7 +211,7 @@ The root `postinstall` applies the patch with `patch-package`. `create-hyper-eff
 | `packages/core/src/client/index.ts`, `client/page.ts` | The browser half: Datastar plugins that run Effect UI's browser host on server-rendered elements, ordered posts, held keys, navigation |
 | `packages/core/src/client-build.ts` | The client bundle, built with esbuild |
 | `packages/core/src/page-host.ts` | `PageHost`: pages mounted and unmounted while the server runs |
-| `packages/core/src/restore.ts` | Effect UI's internal hydration state, to start a session from a snapshot |
+| `packages/core/src/mount-plugin.ts` | Registers Mounts in the browser bundle |
 | `packages/core/src/security.ts` | Content-Security-Policy, sealed snapshots, client address and host behind proxies, token buckets |
 | `packages/core/src/file-store.ts`, `sql-store.ts` | Snapshot stores |
 | `packages/core/src/streams.ts` | `sampleLatest`: throttle high-churn shared feeds; `memoizeLast`: one Message per change of a shared feed |
@@ -272,7 +269,7 @@ Every open page renders on every change it depends on, so cost grows with pages 
 
 ## Known limits
 
-- **The Effect patch.** Core needs it; see [The Effect patch](#the-effect-patch).
+- **Restoring a session can run initialization commands again.** `Renderer.hydrate` restores Models and runs commands from `init`. Make those commands safe to repeat and use snapshots from the same build.
 - **Snapshots hold every Model.** The Foldkit version could snapshot a chosen part of a page's state; now a session's whole Model is written after each change.
 - **Every Mount result is a post.** A Mount that reports often (a map's `moveend`) posts each time, even when the page ignores it. Map results the page doesn't need to `Component.noop`.
 - **A soft navigation to a page with another client bundle** starts a second client.

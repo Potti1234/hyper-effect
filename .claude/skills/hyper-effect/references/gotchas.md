@@ -4,7 +4,7 @@ Each of these broke something in hyper-effect's port to Effect UI, or follows fr
 
 ## Setup
 
-- **"hyper-effect: the mount registry is missing; is the effect patch applied?"** in the browser console. Core needs `effect@4.2.1` with `patches/effect+4.2.1.patch` (a registry of Mounts by name). The monorepo applies it with `patch-package` in `postinstall`. An app generated outside the monorepo gets plain `effect@4.2.1` and needs the patch too, until it is upstream. On `effect@4.2.0`, mounts in the browser miss argument changes and kit menus post every hover: update to 4.2.1.
+- **A browser warning says a Mount is missing.** Include its module in `start(...modules)` and rebuild the client. Check that the client and server use the same Effect version. Each bundle registers its own Mounts.
 - **"Layer ... is not assignable to ... never" at `Layer.launch`,** with a page of types. A part of the composition still needs a service, often a `Command.Service` whose layer is not provided. Wrap parts with `provided(...)` from `@hyper-effect/core`: the error moves to the part that needs it and names the service.
 - **A route whose handler uses a service leaves `Request<"Requires", S>`,** which no layer provides. Read the service while building the route: `Layer.unwrap(S.use(service => Effect.succeed(HttpRouter.add('POST', '/x', handler(service)))))`.
 

@@ -48,8 +48,8 @@ describe('tasks: the component (HtmlScene)', () => {
       s.click(HtmlLocator.role('button', { name: 'Done: Gone' }))
         .expectExact(TaskPage.ToggleTask.make({ id: 'gone' }))
         .resolve(TaskPage.ToggleTask, { _tag: 'NotFound' })
-        .expect(Locator.text('That task was just deleted.'))
-        .toExist()
+        .expect(Locator.attr('id', 'notice'))
+        .toHaveText(/^That task was just deleted\.\s*Dismiss$/)
     }).pipe(Effect.scoped),
   )
 })

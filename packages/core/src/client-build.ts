@@ -22,6 +22,8 @@ import { fileURLToPath } from 'node:url'
 
 import { Effect } from 'effect'
 
+import { mountPlugin } from './mount-plugin.ts'
+
 export const CLIENT_PATH = '/_hyper/client/'
 
 export interface ClientFile {
@@ -112,6 +114,7 @@ const build = async (entry: string, datastarUrl: string, minify: boolean): Promi
     entryNames: '[name]-[hash]',
     chunkNames: 'chunk-[hash]',
     plugins: [
+      mountPlugin,
       {
         name: 'hyper-effect-client',
         setup: builder => {

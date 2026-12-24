@@ -74,14 +74,6 @@ const fill = (text, json = false) => text.replace(/\{\{(name|title|coreVersion)\
 )
 
 const appManifest = JSON.parse(fill(readFileSync(join(TEMPLATE, '_package.json'), 'utf8'), true))
-const patch = `effect+${appManifest.dependencies.effect}.patch`
-const bundledPatch = join(HERE, 'patches', patch)
-const patchSource = existsSync(bundledPatch) ? bundledPatch : join(HERE, '..', '..', 'patches', patch)
-if (!workspace) {
-  if (!existsSync(patchSource)) fail(`missing ${patch}`)
-  appManifest.dependencies['patch-package'] = '8.0.1'
-  appManifest.scripts.postinstall = 'patch-package --error-on-fail'
-}
 
 const copy = (from, to) => {
   mkdirSync(to, { recursive: true })
@@ -96,11 +88,8 @@ const copy = (from, to) => {
 }
 copy(TEMPLATE, target)
 writeFileSync(join(target, 'package.json'), `${JSON.stringify(appManifest, null, 2)}\n`)
-if (!workspace) {
-  const patches = join(target, 'patches')
-  mkdirSync(patches, { recursive: true })
-  cpSync(patchSource, join(patches, patch))
-  if (existsSync(SKILL)) cpSync(SKILL, join(target, '.claude', 'skills', 'hyper-effect'), { recursive: true })
+if (!workspace && existsSync(SKILL)) {
+  cpSync(SKILL, join(target, '.claude', 'skills', 'hyper-effect'), { recursive: true })
 }
 
 const shown = relative(process.cwd(), target) || '.'

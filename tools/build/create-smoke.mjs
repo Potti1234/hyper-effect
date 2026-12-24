@@ -32,12 +32,13 @@ const run = (args, cwd) => {
 try {
   run(['exec', '--yes', `--package=${create}`, '--', 'create-hyper-effect', 'smoke-app', '--title', 'Smoke App', '--core', `file:${core}`], work)
   if (!existsSync(join(app, '.claude', 'skills', 'hyper-effect', 'SKILL.md'))) throw new Error('the app has no hyper-effect skill')
+  if (existsSync(join(app, 'patches'))) throw new Error('the generated app contains dependency patches')
   run(['install', '--no-audit', '--no-fund'], app)
   execFileSync(process.execPath, ['--input-type=module', '-e', `
-    await import('effect/ui/kit')
-    if (!globalThis[Symbol.for('effect/ui/Mount/registry')]?.size) {
-      throw new Error('Effect UI patch was not applied')
-    }
+    const { Renderer } = await import('effect/ui')
+    if (typeof Renderer.hydrate !== 'function') throw new Error('missing Renderer.hydrate')
+    const { default: manifest } = await import('./package.json', { with: { type: 'json' } })
+    if (manifest.scripts.postinstall || manifest.dependencies['patch-package']) throw new Error('unexpected install hook')
   `], { cwd: app, stdio: 'inherit' })
   run(['run', 'typecheck'], app)
   run(['test'], app)

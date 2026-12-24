@@ -307,13 +307,19 @@ try {
   await ada.page.focus('#layout-list')
   await ada.page.keyboard.press('Shift+?')
   check('? opens the styled shortcuts dialog with focus inside', await until(ada.page, () => document.querySelector('#shortcuts-help[data-open]') !== null && document.activeElement?.closest('#shortcuts-help') != null))
-  check('the rest of the page is inert while it is open', await ada.page.evaluate(() => document.querySelector('#issue-list')?.closest('[inert]') != null))
+  check('the dialog hides the background and blocks clicks on the list controls', await until(ada.page, () => {
+    const button = document.querySelector('#layout-list')
+    const bounds = button?.getBoundingClientRect()
+    if (!bounds || !document.querySelector('#issue-list')?.closest('[aria-hidden="true"]')) return false
+    const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    return hit !== null && !button.contains(hit)
+  }))
   await ada.page.keyboard.press('Escape')
-  check('Esc closes it and the page is usable again', await until(ada.page, () => document.querySelector('#shortcuts-help') === null && document.querySelector('[inert]') === null))
+  check('Esc closes it and the page is usable again', await until(ada.page, () => document.querySelector('#shortcuts-help') === null && document.querySelector('#issue-list')?.closest('[aria-hidden="true"], [inert]') === null))
   check('focus returns to what had it before the dialog opened', await until(ada.page, () => document.activeElement?.id === 'layout-list'))
 
   // The ⋯ menu (crease dropdown-menu, highlightItemOnHover: false): hover is
-  // CSS, so moving over its items sends nothing; choosing an item works. The
+  // CSS. Choosing an item works with the pointer and keyboard. The
   // kit keeps a closed menu in the page as a hidden popover (Foldkit removed
   // it), so closed means no visible menu.
   await visit(ada.page, `/issue/${toOpen}`)
@@ -322,15 +328,26 @@ try {
   // The kit menu reports its own opening (first frame, end of the open
   // transition, the release delay after ~200 ms); count only what follows.
   await ada.page.waitForTimeout(400)
-  let hoverPosts = 0
+  // Effect 4.2.2 reports the first pointer movement after opening or
+  // keyboard navigation. Later crossings must stay entirely local.
+  const posts = []
   const countPost = request => {
-    if (request.method() === 'POST') hoverPosts += 1
+    if (request.method() === 'POST') posts.push(request.postDataJSON())
   }
   ada.page.on('request', countPost)
-  for (const name of ['Back to list', 'Delete issue', 'Back to list']) await ada.page.getByRole('menuitem', { name }).hover()
-  await ada.page.waitForTimeout(200)
+  await ada.page.getByRole('menuitem', { name: 'Back to list' }).hover()
+  await settle(ada.page)
+  const first = posts.length
+  const movement = posts[0]?.b
+  const initialOnly = first === 0 || (first === 1 && movement?.length === 1 &&
+    movement[0].r?._tag === 'MovedPointer' && movement[0].r.value === 'back')
+  for (const name of ['Delete issue', 'Back to list', 'Delete issue', 'Back to list']) {
+    await ada.page.getByRole('menuitem', { name }).hover()
+  }
+  await settle(ada.page)
   ada.page.off('request', countPost)
-  check('hovering the menu items sends no requests', hoverPosts === 0, `${hoverPosts} posts`)
+  check('crossing menu items sends no posts after initial pointer detection',
+    initialOnly && posts.length === first, `${first} initial, ${posts.length - first} subsequent`)
   await ada.page.keyboard.press('Escape')
   check('Esc closes the menu and focus returns to its trigger', await until(ada.page, () => document.querySelector('[role="menu"]')?.checkVisibility() !== true && document.activeElement?.getAttribute('aria-label') === 'Issue actions'))
   await ada.page.getByRole('button', { name: 'Issue actions' }).click()

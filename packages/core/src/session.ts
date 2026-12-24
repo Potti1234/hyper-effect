@@ -11,7 +11,6 @@ import { Html, HtmlServer, HtmlSubscription } from 'effect/ui/html'
 import { Navigation, navigationCommands, PageContext, type PageRequest, type PageServices } from './page.ts'
 import * as Payloads from './payloads.ts'
 import * as RemoteHost from './remote-host.ts'
-import { hydrating } from './restore.ts'
 
 export const ROOT_ID = 'hyper-root'
 export const TITLE_ID = 'hyper-title'
@@ -163,8 +162,15 @@ export const make = <Props, R>(
           Effect.runFork(onEvent(event, context).pipe(Effect.catchCause(cause => Effect.logError('Page event failed', cause))))
         })
     }
-    if (start.state !== undefined) options['hydrate'] = hydrating(start.state as Renderer.State)
-    const root = yield* (Renderer.mount(component, start.props as never, remote.container, options as never) as Effect.Effect<
+    const render = start.state === undefined
+      ? Renderer.mount(component, start.props as never, remote.container, options)
+      : Renderer.hydrate(component, {
+          ...options,
+          props: start.props as never,
+          container: remote.container,
+          state: start.state,
+        })
+    const root = yield* (render as Effect.Effect<
       Renderer.Root<unknown, unknown, Props>,
       never,
       Renderer.Renderer | Html.Host | Scope.Scope

@@ -11,7 +11,7 @@
    - data-eui-props  BrowserHost.setProp + commit: value, checked, open
                      ("modal" shows a modal dialog), popoverOpen
    - data-eui-mount  runs the named kit mount (TrackSelect, TrackDialog, ...)
-                     from the patched registry, follows its args, posts
+                     from the client registry, follows its args, posts
                      its results
    - data-eui-listen document/window listeners the session subscribed to
 
@@ -22,6 +22,8 @@
 // The server's Datastar bundle, resolved to its URL when the client is built.
 // @ts-expect-error -- resolved by the client build, not by TypeScript
 import { attribute, watcher } from 'hyper-effect:datastar'
+// @ts-expect-error -- provided by the browser build
+import { registry as mounts } from 'hyper-effect:mounts'
 import { Effect, Fiber, ManagedRuntime, PubSub, Scheduler, Schema, Stream } from 'effect'
 import { BrowserHost, HtmlSubscription } from 'effect/ui/html'
 
@@ -31,14 +33,7 @@ import { installPage } from './page.ts'
    handlers and payloads come from Effect UI's registry and the DOM untyped;
    each is checked where it is used. */
 
-/* Mount definitions register themselves under their name when their module
-   is evaluated (the effect patch). The app's client entry imports the kit
-   modules and its own mounts, then calls `start`. */
-const registry = (): Map<string, ReadonlyArray<any>> => {
-  const found = (globalThis as any)[Symbol.for('effect/ui/Mount/registry')] as Map<string, ReadonlyArray<any>> | undefined
-  if (found === undefined) throw new Error('hyper-effect: the mount registry is missing; is the effect patch applied?')
-  return found
-}
+const registry: ReadonlyMap<string, ReadonlyArray<any>> = mounts
 
 /** Datastar plugins, registered by `start`. */
 const attributes: Array<object> = []
@@ -485,7 +480,7 @@ const stop = (el: Element, id: number): void => {
 
 /** Two kit mounts can share a name; their args' field names tell them apart. */
 const definitionOf = (name: string, fields: string): any => {
-  const named = registry().get(name) ?? []
+  const named = registry.get(name) ?? []
   const matching = named.filter(d => Object.keys(d.args?.fields ?? {}).sort().join(',') === fields)
   if (matching.length > 1) console.warn(`eui: ${matching.length} mounts are named ${name} with args (${fields}); using the first`)
   return matching[0]

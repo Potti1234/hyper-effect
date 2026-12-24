@@ -60,7 +60,7 @@ The app provides a `KeyValueStore` (`fileStore`, `sqlStore`, or `KeyValueStore.l
 
 ## `@hyper-effect/core/client`
 
-`start(...modules)`: the browser half. Pass every module whose Mounts the pages use: `effect/ui/kit` (or the kit modules you use), the app's own Mount modules, island contract modules. Evaluating a module registers its Mounts by name (the effect patch); passing it keeps the bundler from dropping it.
+`start(...modules)`: the browser half. Pass every module whose Mounts the pages use: `effect/ui/kit` (or the kit modules you use), the app's own Mount modules, island contract modules. The client build registers Mounts by name when a module loads. Passing the module keeps it in the bundle.
 
 ```ts
 // src/client.ts, named in options: client: { entry: fileURLToPath(new URL('./client.ts', import.meta.url)) }

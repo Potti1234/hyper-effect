@@ -38,7 +38,7 @@ What has to run in the browser (the kit's popovers and focus handling, a map, a 
 | `@hyper-effect/core/client` | `start(...modules)`: the browser half, with the Mounts of the modules given |
 | `@hyper-effect/core/testing` | `serve` (with the page's services as a Layer), `openPage`, `postEvent`, `postBatch`, `nodeOf`, `payloads`, `openStream`, `readUntil`, `makeStore`, `waitForSnapshot`, `token` |
 
-Core needs `effect@4.2.1` with the patch in this repository's `patches/` (applied by `patch-package`): a registry of Mounts by name.
+Core uses `effect@~4.2.2`. The client build registers the Mounts imported by the browser entry. Session restoration uses `Renderer.hydrate`.
 
 ## Options worth knowing
 

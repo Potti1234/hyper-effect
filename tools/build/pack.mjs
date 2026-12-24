@@ -14,7 +14,7 @@ import { npm } from './npm.mjs'
    - pins workspace dependencies (`*`) to the sibling's exact version.
    Staged server entries are imported with plain Node and the browser entry
    goes through the client bundler. create-hyper-effect ships the agent skill
-   and Effect patch for apps outside the monorepo.
+   for apps outside the monorepo.
    `tools/build/publish.mjs` publishes the staged directories.
    Output: output/pack/<package>/ and output/pack/*.tgz. */
 
@@ -77,8 +77,7 @@ for (const { dir, build } of packages) {
   } else {
     for (const file of manifest.files) cpSync(join(source, file), join(staged, file), { recursive: true })
     cpSync(join(root, '.claude', 'skills', 'hyper-effect'), join(staged, 'skill'), { recursive: true })
-    cpSync(join(root, 'patches'), join(staged, 'patches'), { recursive: true })
-    next.files = [...manifest.files, 'skill', 'patches']
+    next.files = [...manifest.files, 'skill']
   }
   for (const file of ['README.md', 'LICENSE']) {
     const from = existsSync(join(source, file)) ? join(source, file) : join(root, file)
