@@ -1,6 +1,6 @@
 {
   "name": "@hyper-effect/core",
-  "version": "0.2.0-next.0",
+  "version": "0.2.0-next.1",
   "private": true,
   "description": "Effect UI pages rendered on the server, one renderer per open page, driven by Datastar: sessions, the client, HTTP routes.",
   "license": "MIT",

@@ -1,5 +1,11 @@
 # @hyper-effect/core
 
+## 0.2.0-next.1
+
+### Patch Changes
+
+- [`3cb3258`](https://github.com/Potti1234/hyper-effect/commit/3cb3258ab91e70b8c26c9f3a0531fd413f463f00) Thanks [@Potti1234](https://github.com/Potti1234)! - Require Effect 4.2.2 and use its public Renderer.hydrate API. The browser build registers kit and app Mounts. Standalone apps can remove the Effect patch and, if unused, the patch-package install hook.
+
 ## 0.2.0-next.0
 
 ### Minor Changes
