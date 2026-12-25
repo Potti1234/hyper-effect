@@ -65,7 +65,7 @@ node tools/perf/soak.mjs 120 200 20 0.2 1        # minutes, pages, churn per min
 - **A power-limited, hybrid CPU:** the Core Ultra 7 258V has 4 performance and 4 efficiency cores, and a 17 W budget. With more cores busy, each update takes more CPU time: 1.5 ms per update with one process, 3.5 ms with four workers, for the same work. Multi-core numbers from this machine understate what server hardware would do.
 
 ### Pitfalls
-- **Development mode is 3–10× slower.** Outside production, every render goes through Foldkit's validating `renderToString` (a parse5 re-parse), and every kept region is rendered a second time by the deps check. Always measure with `NODE_ENV=production`.
+- **Development mode is 3–10× slower.** Outside production, every render goes through the original renderer's validating `renderToString` (a parse5 re-parse), and every kept region is rendered a second time by the deps check. Always measure with `NODE_ENV=production`.
 - **Page limits:** `HYPER_METRICS=1` raises the per-address page limit in `examples/dispatch/src/main.ts`. Without it, a load test from one address gets 429s after 50 pages.
 - **Leftover servers on Windows:** a server started through `npx tsx` leaves a child process holding the port when the wrapper is killed. The perf scripts start `node --import tsx` directly and kill that PID. If a port stays busy: `Get-NetTCPConnection -LocalPort 3000 -State Listen`.
 - **Presence:** every presence change re-renders every page. Measure with presence sampled (the default 2 s) unless presence itself is the subject.
@@ -254,10 +254,10 @@ Self time of the busy part:
 | hyper-effect core | ~20% | `session.ts` (region bookkeeping, intake, render orchestration), `region.ts`, `deps.ts` (value comparison of deps), the binding rewrite |
 | Garbage collection | ~10% | |
 | Effect runtime | ~10% | Fibers, the stream per connection, queues, the scheduler |
-| Foldkit serializer | ~10% | `escapeAttributeValue`, `openElement`, `collectDataAttributes`, `serializeHtml` |
+| Original serializer | ~10% | `escapeAttributeValue`, `openElement`, `collectDataAttributes`, `serializeHtml` |
 | Socket writes (`writev`) | ~6% | |
 | App view code | ~5% | `board.ts`, `layout.ts`, crease/ui |
-| parse5 | ~2–4% | Foldkit's `renderToString` still validates a stub per render, even in production |
+| parse5 | ~2–4% | the original renderer's `renderToString` still validates a stub per render, even in production |
 
 **What changed since the first profile:**
 - Stack capture (7%) is gone.
@@ -272,7 +272,7 @@ By expected gain:
 2. **A leaner per-connection pipeline.**
    - Each connection runs `SubscriptionRef.changes` → sliding buffer → render → map → filter → merge with heartbeats → `encodeText`.
    - A push loop per session (render once, write to every connection of the session) would cut the Effect runtime share and some GC.
-3. **Skipping Foldkit's `renderToString` frame.** In production it still builds a frame and validates a stub (parse5, 2–4%). Views without Submodels need no frame at all; views with them need only the boundary frames, not the validation.
+3. **Skipping the original renderer's `renderToString` frame.** In production it still builds a frame and validates a stub (parse5, 2–4%). Views without Submodels need no frame at all; views with them need only the boundary frames, not the validation.
 4. **Skipping the frame render.**
    - The view function still runs completely on every update, although most regions are kept.
    - Region deps declared outside `view` (selectors) would let an update skip rendering entirely when no deps changed.
@@ -281,7 +281,7 @@ By expected gain:
    - Brotli per stream would shrink 6.4 kB patches to a few hundred bytes.
    - Measure its CPU cost against the now-small render cost.
 6. **Garbage collection.** About 10%. A larger young generation did not help (see Rejected). Fewer allocations per render (handler tables, strings, Effect fibers) is what is left.
-7. **Foldkit upstream:**
+7. **Renderer upstream:**
    - a public serializer;
    - a cheaper `isVNode`;
    - stack capture off in production, so hyper-effect need not switch it off around views.
@@ -290,8 +290,8 @@ By expected gain:
 ## Rejected
 
 - **Render pacing by event-loop lag, then by utilization.** It delayed healthy fan-outs: p95 2.1–2.3 s, with missed updates. Conflation already prevents backlogs.
-- **Sharing markup through `InnerHTML`.** Foldkit's serializer re-parses InnerHTML to validate it, which costs more than rendering the rows. `shared` uses placeholders instead.
-- **Deps compared by reference.** Foldkit Message constructors copy their payload, so most deps changed every time. Deps are compared by value now.
+- **Sharing markup through `InnerHTML`.** the original renderer's serializer re-parses InnerHTML to validate it, which costs more than rendering the rows. `shared` uses placeholders instead.
+- **Deps compared by reference.** the original renderer Message constructors copy their payload, so most deps changed every time. Deps are compared by value now.
 - **Effect's `Equal.equals` for deps.** It hashes whole structures first. A direct walk for arrays and plain objects is cheaper; `Equal` is still used for Option and Data values.
 - **A larger young generation** (`NODE_FLAGS=--max-semi-space-size=32` or `64`). At 1000 pages, within each round, it was within 5% of the default, which is noise. Not adopted.
 - **More than 3 workers on this laptop.** Each extra busy core slows all the others (power limit); 4 workers measured worse than 3.

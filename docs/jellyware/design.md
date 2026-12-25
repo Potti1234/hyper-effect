@@ -2,7 +2,7 @@
 
 The proposed architecture in eight parts, what each takes from Graft, bb and Powermove, the changes it needs in `@hyper-effect/core`, and what is still unverified. Nothing here is built yet.
 
-Written for the Foldkit version of hyper-effect (2026-11-23) and kept as the design record. Since 2026-12-04 pages are Effect UI components: `program` below is now a page made with `Hyper.page`, regions and `ClientMessage` lists are gone (the browser posts events to handlers the server rendered), and `foldkit` no longer has to resolve to the host's copy.
+Design record from 2026-11-23. Since 2026-12-04 pages are Effect UI components: `program` below is now a page made with `Hyper.page`, regions and `ClientMessage` lists are gone (the browser posts events to handlers the server rendered).
 
 ## Overview
 
@@ -77,13 +77,13 @@ One service with a change feed, like the existing stores. It holds entries by ki
 Taken from bb (`apps/server/src/services/plugins/plugin-runtime.ts:171-216`):
 
 - A `registerHooks` resolve hook from `node:module` adds `?gen=<n>` to every file URL under `extensions/<id>/`. Raising `n` makes Node import the whole extension again; files outside the folder keep their single instance.
-- `effect`, `foldkit`, `@hyper-effect/core` and the app's own modules (stores, `src/ui`) must resolve to the host's copies. A second copy of `effect` gives different `Context` keys and Schema classes, and requirements would never match.
+- `effect`, `@hyper-effect/core` and the app's own modules (stores, `src/ui`) must resolve to the host's copies. A second copy of `effect` gives different `Context` keys and Schema classes, and requirements would never match.
 - The apps run TypeScript through `tsx` (`node --import tsx`), so no bundler is needed on the server.
 - Old module generations stay in memory, as in bb. A restart releases them.
 
 ## 4. Slots in existing pages
 
-A Foldkit page has a fixed Model and Message union, so code from an extension cannot run inside another page's update and view. Following bb's rule that the host renders everything from declarations:
+A page has a fixed Model and Message union, so code from an extension cannot run inside another page's update and view. Following bb's rule that the host renders everything from declarations:
 
 - A host page declares a slot: `slot(h, 'tasks.sidebar')`, a region whose deps are the registry entries for that slot.
 - An extension contributes data to the slot: a title, rows, and actions that name an extension command, such as `{ label: 'Export', command: 'standup.export', args: {...} }`.

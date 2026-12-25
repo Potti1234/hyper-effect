@@ -50,10 +50,10 @@ describe('import rules: what they allow', () => {
     )
   })
 
-  it('refuse Foldkit, the parts of Effect UI that take over the page, and namespace imports of named modules', () => {
+  it('refuse unapproved packages, the parts of Effect UI that take over the page, and namespace imports of named modules', () => {
     const found = problems(
       [
-        "import { Runtime } from 'foldkit'",
+        "import { Runtime } from 'unapproved-package'",
         "import { Mount } from 'effect/ui'",
         "import { HtmlServer } from 'effect/ui/html'",
         "import { HttpRouter } from 'effect/http'",
@@ -64,7 +64,7 @@ describe('import rules: what they allow', () => {
       ].join('\n'),
     )
     assert.strictEqual(found.length, 8, found.join('\n'))
-    assert.include(found[0], 'may not import "foldkit"')
+    assert.include(found[0], 'may not import "unapproved-package"')
     assert.include(found[1], 'may not import Mount')
     assert.include(found[4], 'one by one')
   })

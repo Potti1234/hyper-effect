@@ -2,7 +2,7 @@
    browser's posts applied in order and the session's state ready to
    snapshot and restore.
 
-   This is what replaces packages/core's Foldkit session. The HTTP side
+   The HTTP side
    (page, stream and event routes, limits, snapshot storage) stays with the
    server; it talks to a session through this interface. */
 import { Effect, Exit, Schema, Scope } from 'effect'

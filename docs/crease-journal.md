@@ -4,7 +4,7 @@ Status: plan, 2026-10-27, written in hyper-effect because nothing is committed i
 
 **Each journal entry is one crease commit:** a conventional-commit title, the files, what changes, why, and how it is checked. Entries are ordered so every commit builds and passes on its own.
 
-**Part A** extends crease with general components and variants. **Part B** is the tutorial repository: the Linear app in plain Foldkit, one branch per chapter. **Part C** is the guide: how a team builds its own design system on crease, with the Linear system as the worked example.
+**Part A** extends crease with general components and variants. **Part B** is the tutorial repository: the Linear app in the original browser runtime, one branch per chapter. **Part C** is the guide: how a team builds its own design system on crease, with the Linear system as the worked example.
 
 **Sources:**
 - the hyper-effect Linear clone (`apps/linear-clone`);
@@ -286,7 +286,7 @@ timeline({ entries: [{ media: Html, content: Html, time: Html, variant: 'event' 
 
 ## Part B: the tutorial repository, a branch per chapter
 
-The Linear example is rebuilt as a plain browser Foldkit app, with a local seed and no hyper-effect. It doesn't live in crease. It lives in its own repository, where every tutorial chapter is a branch.
+The Linear example is rebuilt as a plain browser app, with a local seed and no hyper-effect. It doesn't live in crease. It lives in its own repository, where every tutorial chapter is a branch.
 
 ### B1. Repository
 
@@ -316,7 +316,7 @@ Decided 2026-10-27: `main` is the only branch. Each chapter is one commit on it,
 
 | Tag | Commit | Content |
 |---|---|---|
-| `chapter-02` | `e30ecac` | Foldkit app, crease components from the registry (crease `9240b562`), strict lint with receipt, the first slice (3 views, 13 lint warnings in migration mode) |
+| `chapter-02` | `e30ecac` | Browser app, crease components from the registry (crease `9240b562`), strict lint with receipt, the first slice (3 views, 13 lint warnings in migration mode) |
 | `chapter-03` | `e12cfc9` | `design-system/product-brief.md`, `principles.md` (decisions D1 to D10, each naming its enforcement) |
 | `chapter-04` | `4950efd` | The theme from crease's preset compiler (mira, zinc, indigo 277, surface contrast 6), split into tokens and registered geometry; a light/dark switch in the sidebar footer through `src/theme/mode.ts`, a registered setup file; the sidebar tokens the preset leaves out (A0.16), added by hand |
 | `chapter-05` | `2b48ea2` | `item` `layout: 'inline'`, Button narrowed to `intent` and `shape`, allowed values in `crease.lock.json`, callers migrated (including the theme switch), ratchet 13 to 1 |
@@ -331,7 +331,7 @@ Decided 2026-10-27: `main` is the only branch. Each chapter is one commit on it,
 | `chapter-14` | `9f53a79` | `IssueCollection`'s `controls` replaced by `display` and `actions` in three commits (add and deprecate, migrate, remove); D13; change record `009-display-options.md` |
 | `chapter-15` | `7c21dda` | crease updated from `9240b562` to `d0bf498a` (A0.1 to A0.19 fixed upstream): components merged with `git merge-file`, theme regenerated, lint package repacked; workarounds removed (hand-split theme and sidebar tokens, ESLint CSS ignore, local `ariaExpanded`, `indent`, avatar `tone`, dropdown focus patch); team pages on crease's sub-menu; one edit left in `tokens.css` (A0.20); change record `010-crease-update.md` |
 
-**The essays** live in a separate folder, `MaasProjects/creaseui-guide`: a Foldkit app whose figures render the tagged code. `npm run snapshot` copies `src/` of each tag into `src/snapshots/<tag>` (it only rewrites `@/` imports and exports the three row functions) and writes the chapter diffs into `src/generated`. Essays exist for chapters 1 to 15 (`chapter-01.html` to `chapter-15.html`, index at `http://127.0.0.1:5198` with `npm run dev`). Text and figures share one 800px column.
+**The essays** live in a separate folder, `MaasProjects/creaseui-guide`: a browser app whose figures render the tagged code. `npm run snapshot` copies `src/` of each tag into `src/snapshots/<tag>` (it only rewrites `@/` imports and exports the three row functions) and writes the chapter diffs into `src/generated`. Essays exist for chapters 1 to 15 (`chapter-01.html` to `chapter-15.html`, index at `http://127.0.0.1:5198` with `npm run dev`). Text and figures share one 800px column.
 
 ### B3. What the app gains per chapter
 
@@ -341,7 +341,7 @@ Chapters follow `docs/plan/design-system-guide-series-plan.md`. G01 has no branc
 
 | Chapter | The Linear app gains | Needs crease |
 |---|---|---|
-| `02-install-and-run` | A Foldkit app, crease theme and button, the lint add-on, one working interaction | registry as-is |
+| `02-install-and-run` | A browser app, crease theme and button, the lint add-on, one working interaction | registry as-is |
 | `03-principles` | `design-system/principles.md` and decision records: dense rows, edits in place, the composer as the only way to create an issue, keyboard first | — |
 | `04-theme-and-tokens` | The `Linear` preset and `linear` style; a token preview page; light and dark | A8, A9 |
 | `05-customize-a-component` | Button narrowed to two intents and one height; the `inline` item variant added from a recurring override | A7, A13 |
@@ -495,7 +495,7 @@ The guide plan already names the editorial references (Rothenberg's notes and [L
 - It shows a decision the reader can observe. Decoration doesn't count; this is the guide plan's rule.
 - It uses real crease components and the chapter's tagged source, never a re-drawn imitation. The site is a crease app, so the explanations are crease code too.
 - It works with the keyboard and with reduced motion. A static fallback carries the same point for readers who don't interact.
-- Each playground is a Foldkit Submodel in the docs site, written once and reused by later chapters.
+- Each playground is a browser Submodel in the docs site, written once and reused by later chapters.
 
 ## Decisions
 

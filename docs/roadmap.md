@@ -7,8 +7,8 @@ Status as of 2026-10-26. The architecture is validated, and phases A (decisions 
 | | State |
 |---|---|
 | **Packages** | A monorepo since 2026-10-23: `@hyper-effect/core` (`packages/core/src`, 4,291 lines in 19 files: security, regions, uploads and durable delivery included), `@hyper-effect/island` (contract, server view, browser runtime, Vite preset), and two apps, `examples/dispatch` and `examples/admin`. Core was 1,596 lines in 8 files before the experiments. |
-| **Proven** | The server-side Elm loop; crease/ui rendered unchanged; server-side Submodels; Foldkit islands; Schema-validated forms; live multi-user state; presence; restart survival through snapshots; ordered events, exactly once and lossless across process failures; several cores with routing per session; sign-in and roles; region patches, nested and shared; uploads; URL-synced in-page state; Foldkit's Story and Scene on server programs. 125 vitest tests (property tests of the intake and of delivery across failures among them) and browser checks at 0 and 300 ms latency (`check:dispatch`, `check:restart`, `check:admin`, `check:cluster`), all with the Content-Security-Policy enforced. |
-| **Depends on** | Foldkit's `experimental/server` and internals (vnode shape, `ChildAttribute`, boundary frames); Datastar 1.0.4 attribute syntax. |
+| **Proven** | The server-side Elm loop; crease/ui rendered unchanged; server-side Submodels; the original renderer islands; Schema-validated forms; live multi-user state; presence; restart survival through snapshots; ordered events, exactly once and lossless across process failures; several cores with routing per session; sign-in and roles; region patches, nested and shared; uploads; URL-synced in-page state; the original renderer's Story and Scene on server programs. 125 vitest tests (property tests of the intake and of delivery across failures among them) and browser checks at 0 and 300 ms latency (`check:dispatch`, `check:restart`, `check:admin`, `check:cluster`), all with the Content-Security-Policy enforced. |
+| **Depends on** | the original renderer's `experimental/server` and internals (vnode shape, `ChildAttribute`, boundary frames); Datastar 1.0.4 attribute syntax. |
 | **Missing** | Phase C: a frozen API, docs and a template, the agent test of experiment 6, CI. Untested here: Safari and mobile browsers, Redis, server hardware. |
 
 ### Baseline measurements (Dispatch board, one render, before experiment 1)
@@ -19,7 +19,7 @@ Status as of 2026-10-26. The architecture is validated, and phases A (decisions 
 | 100 | 117 ms | 17 ms | 245 kB | 4.9 kB |
 | 500 | 501 ms | 46 ms | 1.1 MB | 10.8 kB |
 
-A CPU profile puts about 45% of render time, plus most of the garbage collection, inside parse5. Foldkit's experimental `renderToString` re-parses its own output to validate it; hyper-effect's own code is about 1%. Every open page re-renders on every shared change, so render cost multiplies by the number of live pages.
+A CPU profile puts about 45% of render time, plus most of the garbage collection, inside parse5. The original renderer's experimental `renderToString` re-parses its own output to validate it; hyper-effect's own code is about 1%. Every open page re-renders on every shared change, so render cost multiplies by the number of live pages.
 
 ## Experiments
 
@@ -36,7 +36,7 @@ Experiments 1 to 3 could still change the architecture, so they run first.
     - serializing without the validation re-parse (validation in development and tests only);
     - conflating changes per stream (render the latest Model, never a backlog);
     - throttling high-churn feeds such as presence;
-    - memoized subtrees (Foldkit `createKeyedLazy`), made shareable by keeping the session id out of event attributes.
+    - memoized subtrees (the original renderer `createKeyedLazy`), made shareable by keeping the session id out of event attributes.
 - **Done when:** p95 under 50 ms at 200 pages and 1 change per second on one core, and memory per session is known.
 
 ### 2. Security basics
@@ -54,7 +54,7 @@ Experiments 1 to 3 could still change the architecture, so they run first.
 
 ### 3. Compatibility matrix
 
-- **Question:** Which Foldkit and crease parts work on the server, and which need islands?
+- **Question:** Which the original renderer and crease parts work on the server, and which need islands?
 - **Approach:**
   - Render every crease component's demo program through the server builder.
   - Classify each one: server-rendered, server-side Submodel, degraded (browser-only hooks dropped), or island required.
@@ -72,13 +72,13 @@ Property-based tests of the ordered intake (random reordering, loss, retries) ag
 
 ### 6. Testing and AI-friendliness
 
-- Run Foldkit's `Scene`/`Story` directly against server programs.
+- Run the original renderer's `Scene`/`Story` directly against server programs.
 - Build a second, different app (CRUD admin with auth, pagination, uploads).
 - Give an agent only the README and conventions, plus a feature task, and measure its error rate.
 
 ## Path
 
-1. **Week 1:** experiments 1 to 3. In parallel, ask the Foldkit maintainer for a public serializer (or a validation switch) and a stable injected `HtmlBuilder`.
+1. **Week 1:** experiments 1 to 3.
 2. **Week 2, done 2026-10-23:** extract into a monorepo, then harden security (see [the hardening results](#security-hardening-2026-10-23)):
    - `@hyper-effect/core` (program, session, binding, builder, Datastar protocol);
    - `@hyper-effect/island` (contract and browser runtime);
@@ -95,8 +95,8 @@ In this order. The first one can still change the API, so it comes before anythi
 2. **A second app (experiment 6):** a CRUD admin with login, pagination and uploads. **Done 2026-10-23**, see [the results](#experiment-6-a-second-app-the-catalog-admin-2026-10-23); the agent test moves to 0.1. It must settle:
    - uploads, which have no server binding yet;
    - routing: one program per path, or one program with routes;
-   - whether `Program` should share Foldkit's application config shape, so one program can run on either side;
-   - whether Foldkit's `Scene`/`Story` run against server programs.
+   - whether `Program` should share the original renderer's application config shape, so one program can run on either side;
+   - whether the original renderer's `Scene`/`Story` run against server programs.
 3. **Correctness proof (experiment 5).** **Done 2026-10-26**, see [the results](#experiment-5-correctness-proof-2026-10-26):
    - property-based tests of the ordered intake against a pure reference model;
    - two instances behind a load balancer with a shared store.
@@ -150,7 +150,7 @@ Three phases. Phase A can still change the API or the wire protocol, so it comes
 8. **Docs:** a guide (concepts, regions, security, uploads, deployment with session routing) and an API reference.
 9. **`create-hyper-effect`:** a template with one page, sign-in, a region and tests. **Done 2026-10-27:** `packages/create-hyper-effect`, generated as `apps/starter` (4 tests, browser check 11/11), see [the results](#phase-c-part-1-template-agent-skill-and-a-linear-clone-2026-10-27).
 10. **Agent skill and lint rules.** **Skill written and tested with an agent building a Linear clone, 2026-10-27**, see [the results](#phase-c-part-1-template-agent-skill-and-a-linear-clone-2026-10-27). Lint rules are open; the agent test should be repeated once the latency proposal is decided.
-    - Start from Foldkit's oxlint plugin; add hyper-effect rules (region deps, no browser globals in Commands).
+    - Start from the original renderer's oxlint plugin; add hyper-effect rules (region deps, no browser globals in Commands).
     - Experiment 6's agent test is the acceptance check: an agent with only the docs builds a feature, and its error rate is measured.
 11. **CI:**
     - typecheck and vitest;
@@ -159,18 +159,12 @@ Three phases. Phase A can still change the API or the wire protocol, so it comes
     - a performance smoke threshold.
 
 **In parallel:** the upstream asks below.
-- **Foldkit:** `captureCallSite`, a public serializer, the injected `HtmlBuilder`, a `Dom` service.
+- **Original renderer:** `captureCallSite`, a public serializer, the injected `HtmlBuilder`, a `Dom` service.
 - **crease:** `id` props, the base layer, the kbd demo.
 - **Datastar:** a CSP-safe expression mode.
 
 ## Upstream asks
 
-- **Foldkit:**
-  - a public `serializeHtml`, or `renderToString({ validate: false })` ([draft issue](upstream/foldkit-public-serializer.md));
-  - the injected `HtmlBuilder` and `ChildAttribute.boundaryMappers` as supported API;
-  - possibly an official hook for how events are bound;
-  - no `captureCallSite` stack traces for every Submodel on every render in production;
-  - `Dom` operations as an Effect service (experiment 3).
 - **crease/ui:**
   - ship the base layer with `crease-theme` (done locally, uncommitted);
   - fix the kbd demo markup;
@@ -192,7 +186,7 @@ Every performance measurement, the method, the current profile and the levers no
 
 | Lever | Effect |
 |---|---|
-| Direct serializer: Foldkit's validating `renderToString` only outside production, with byte-identical output enforced by `test/render.test.ts` | Render 18.8 → 1.8 ms. At 50 pages: p50 562 → 66 ms, CPU 105% → 16%. |
+| Direct serializer: the original renderer's validating `renderToString` only outside production, with byte-identical output enforced by `test/render.test.ts` | Render 18.8 → 1.8 ms. At 50 pages: p50 562 → 66 ms, CPU 105% → 16%. |
 | One server builder per process, bound to the render in progress through a frame stack (instead of 200 closures per render) | Heap per session 3.5 MB → 285 kB. The handler tables had been keeping every render's builder alive. |
 | Handler tables bounded by count (16) as well as time (30 s) | Memory stays bounded under render storms. |
 | Presence sampled (`sampleLatest`), header capped at 5 names plus a count | 200-page connect storm: 20,503 → 800 renders, 56 → 1.3 s. |
@@ -202,7 +196,7 @@ Every performance measurement, the method, the current profile and the levers no
 
 **Rejected:**
 - **Render pacing by event-loop lag, then by utilization.** It delayed healthy fan-outs: p95 rose to 2.1–2.3 s with missed updates. Conflation already prevents backlogs; overload protection needs admission control instead.
-- **Sharing markup through `InnerHTML`.** Foldkit's serializer re-parses InnerHTML to validate it, which costs more than rendering the rows.
+- **Sharing markup through `InnerHTML`.** the original renderer's serializer re-parses InnerHTML to validate it, which costs more than rendering the rows.
 
 **Final numbers** (Dispatch board, one core, production mode, 1 change/s unless stated):
 
@@ -220,7 +214,7 @@ Every performance measurement, the method, the current profile and the levers no
 **Verdict: the target (p95 under 50 ms at 200 pages, 1 change/s, one core) is not met.** It needs about 15× more throughput per change. The architecture holds: cost is linear and predictable, memory is small, and overload degrades by merging updates rather than failing. The remaining levers, by expected gain:
 1. **Region patches.** Render and send only the regions whose inputs changed (Datastar patches by id), and keep per-region inputs to skip unchanged regions entirely. Expected 2–5× for typical changes, and far fewer bytes.
 2. **Multiple cores.** Shard sessions across worker processes behind sticky routing, with a shared change feed. Close to linear.
-3. **Upstream Foldkit:**
+3. **Upstream renderer:**
    - a public serializer;
    - no `new Error()` stack capture for every Submodel on every render in production (`captureCallSite`, about 4% of busy time).
 4. **A leaner per-connection pipeline:** fewer stream operators per patch.
@@ -300,48 +294,11 @@ Every performance measurement, the method, the current profile and the levers no
 - Expired snapshots are refused but not deleted: `KeyValueStore` cannot list keys. Use a store with native expiry, or a periodic cleanup.
 - `'unsafe-eval'` stays until Datastar offers a CSP-safe expression mode.
 
-### Experiment 3: compatibility matrix (2026-10-23)
-
-`npm run check:compat` renders every example of all 121 crease/ui component pages through the server builder, with Foldkit's validation on, plus one smoke interaction each. The generated table is in [compatibility.md](compatibility.md).
-
-| Tier | First run | After new bindings and forwarding |
-|---|---|---|
-| Static | 19 | 19 |
-| Server-rendered, interactive | 21 | 31 |
-| Server-side Submodel | 14 | 31 |
-| Degraded (browser-only part missing) | 22 | 37 |
-| Island required | 44 | **2** |
-| Error | 1 | 1 |
-
-**What moved components out of "island":**
-- **Pointer events** (`OnPointerDown/Up/Move/Leave`, posted with their data; move throttled). These were 37 of the 44, coming from Foldkit UI primitives in menus, popovers and tooltips.
-- **`OnCancelPreventDefault`** (dialogs).
-- **`OnLoad`, `OnContextMenu`, focus enter/leave, touch, animation, media, clipboard and drag events.**
-- **`OnToggle`, `OnBeforeInput`, `OnCopyText`/`OnCutText`.**
-- **`OnKeyDownFocus`.** Probing yields each key's focus target, so the browser moves focus immediately.
-- **Message binding with a fallback:** a valid ClientMessage that isn't JSON-encodable is bound as a session handler instead of failing.
-
-**Still island:** file inputs (`OnFileChange`); upload support is future work.
-
-**Degraded:** dropped `OnMount` (23 components: positioning, measuring, third-party widgets) and browser-only Commands: `WaitForPaint` (13), `ShowDialog` (9), `FocusOption`, `FocusInput`, scrolling.
-
-**Error:** one kbd demo nests markup the HTML parser restructures. That's a crease markup issue Foldkit's validation catches, and it would also break Foldkit's own hydration.
-
-**Client command forwarding, verdict: works, but needs an upstream change to scale.**
-- **Mechanism:** a forwarded Command is not run on the server. Its browser effect travels with the next morph (a signal patch the page script runs after the morph).
-- **Verified end to end:** with Foldkit UI's `FocusTab` built in, arrow keys move focus in the server-side toggle-group, and Enter selects (`check:dispatch`).
-- **Guard needed:** a forwarded focus arrives a round trip late and stole focus from the search box in the browser test. It is now applied only while focus is still inside the same widget.
-- **Why it doesn't scale today:** forwarding needs a table that mirrors Foldkit UI's internal id conventions, because `Dom.focus` touches `document` directly. Commands whose result Message matters cannot be forwarded this way.
-
-**Upstream asks this produced:**
-- **Foldkit:** `Dom` operations as an Effect service, so a server runtime can provide a forwarding implementation and every focus, scroll and dialog Command works without a table.
-- **crease:** fix the kbd demo markup.
-
 ### Region patches (2026-10-23)
 
 **API:** `region(h, { id, deps, render })` in `@hyper-effect/core`, next to `shared`.
 - `render` returns one element with `h.Id(id)`. The view gets a placeholder, filled in after serialization.
-- `deps` are compared by value (`deps.ts`). By reference would not work: Foldkit's Message constructors copy their payload, so store data arriving through a Message is new objects every time.
+- `deps` are compared by value (`deps.ts`). By reference would not work: the original renderer's Message constructors copy their payload, so store data arriving through a Message is new objects every time.
 
 **Session (`session.ts`, `region.ts`):**
 - **Kept:** a region whose deps are unchanged is not rendered. It keeps its markup, its handler table and its client-owned inputs, and the regions nested in it.
@@ -378,7 +335,7 @@ Every performance measurement, the method, the current profile and the levers no
 - **Remaining levers, by expected gain:**
   1. multiple cores (Path step 5);
   2. sharing a region's render across sessions when its deps are equal and it binds only Messages (like `shared`, but per region, automatically);
-  3. Foldkit's per-Submodel stack capture (`captureCallSite` plus stack preparation, about 6% of busy time).
+  3. The original renderer's per-Submodel stack capture (`captureCallSite` plus stack preparation, about 6% of busy time).
 
 **Tests:**
 - `packages/core/test/region.test.ts`, 12 tests:
@@ -411,10 +368,10 @@ Every performance measurement, the method, the current profile and the levers no
   - The page script posts the files as multipart, with the event's sequence number (uploads keep their place among events) and the unsent input values.
   - The upload route has the same checks as events (owner, origin, principal, rate), plus `limits.maxUploadBytes` (10 MB) and `maxUploadFiles` (10).
   - Files reach `update` as web `File`s.
-  - A server `FileReader` lets Foldkit's `File.readAsText`, `readAsDataUrl` and `readAsArrayBuffer` work unchanged in Commands.
+  - A server `FileReader` lets the original renderer's `File.readAsText`, `readAsDataUrl` and `readAsArrayBuffer` work unchanged in Commands.
   - In the compatibility matrix, crease's File Input moves from "island required" to "degraded": only its click-to-open Command is skipped. No crease component requires an island now.
-- **Navigation actions:** forwarded Commands can now produce `replaceUrl` (URL-synced in-page state) and `load` (navigate). Both are limited to the page's own origin. Apps keep writing Foldkit's `Navigation.replaceUrl` / `load` Commands and map them in `clientCommands`.
-- **Portable regions:** `region()` renders in place under Foldkit's own builder, so views with regions run in Scene tests and in a browser runtime.
+- **Navigation actions:** forwarded Commands can now produce `replaceUrl` (URL-synced in-page state) and `load` (navigate). Both are limited to the page's own origin. Apps keep writing the original renderer's `Navigation.replaceUrl` / `load` Commands and map them in `clientCommands`.
+- **Portable regions:** `region()` renders in place under the original renderer's own builder, so views with regions run in Scene tests and in a browser runtime.
 - **One form for handler ids:** upload bindings wrote their handler id differently from all others. The development deps check reported it on the first page load: the render failed, naming the region. The check ignores handler ids, and it had not recognised this form.
 - **crease asks:** an optional `id` on `table` parts (as on `card`), so they can be regions.
 
@@ -430,13 +387,13 @@ Every performance measurement, the method, the current profile and the levers no
    - One program with routes would make every session hold every page's state and move authorization from Flags into `update`.
    - The costs: shared chrome is a function called by each program, and state across pages lives in the store or the URL. Client state that must survive navigation (a player, a draft across pages) is an island's job.
 3. **`Program` shape: separate, but compatible.**
-   - Its Foldkit part (`Model`, `init`, `update`, `view`, `subscriptions`) type-checks against Foldkit's `ApplicationConfigWithFlags`; a compile-time check is in `examples/admin/test/list.test.ts`.
+   - Its the original renderer part (`Model`, `init`, `update`, `view`, `subscriptions`) type-checks against the original renderer's `ApplicationConfigWithFlags`; a compile-time check is in `examples/admin/test/list.test.ts`.
    - Server-only additions: `name`, `ClientMessage`, request-aware `flags`, `onConnectionChange`, `clientCommands`.
    - Browser-only parts (container, ports, routing, devTools, crash and slow UI) mean nothing on the server.
-   - One shared config type would need Foldkit to accept request-aware Flags; not worth it now.
+   - One shared config type would need the original renderer to accept request-aware Flags; not worth it now.
 4. **Scene and Story: they work unchanged** against server programs.
    - `examples/admin/test` has 14 tests: update flows with Command resolution, role checks, validation, the image flow (including `Scene.changeFiles`) and conflicts.
-   - Limits: Scene sees Foldkit's vnodes, where some attributes are DOM properties (`readonly`). Server-only behaviour (handler tables, regions, uploads over HTTP, ordering) stays with core's HTTP helpers and the browser checks.
+   - Limits: Scene sees the original renderer's vnodes, where some attributes are DOM properties (`readonly`). Server-only behaviour (handler tables, regions, uploads over HTTP, ordering) stays with core's HTTP helpers and the browser checks.
 
 **Checks:**
 - `check:admin`: 24 checks, which pass at 0 and 300 ms POST latency with no console or CSP errors:
@@ -447,7 +404,7 @@ Every performance measurement, the method, the current profile and the levers no
   - an edit conflict;
   - create and delete;
   - the read-only viewer.
-- Core: 6 upload tests (binding, HTTP upload read with Foldkit's helper, drop, limits and refusals, the server `FileReader`) and a region test for upload bindings.
+- Core: 6 upload tests (binding, HTTP upload read with the original renderer's helper, drop, limits and refusals, the server `FileReader`) and a region test for upload bindings.
 - Dispatch's browser checks still pass.
 
 **Not done:** the agent test (an agent with only the README and conventions builds a feature; measure its error rate). It moves to 0.1, where the docs and the agent skill it would test are written.
@@ -464,9 +421,9 @@ Every performance measurement, the method, the current profile and the levers no
 - **Friction:** 15 entries, all at the edge where an app must feel native: global keys, focus, menus, navigation.
 
 **Fixed from the friction log, in core:**
-- `keyBindings(h, [...])`: page-wide shortcuts matched in the browser with Foldkit's grammar; a binding's Message may depend on the focused element.
+- `keyBindings(h, [...])`: page-wide shortcuts matched in the browser with the original renderer's grammar; a binding's Message may depend on the focused element.
 - A forwarded focus now happens unless the user moved focus since acting (it was refused after any click).
-- Foldkit UI's `ClickItem`, `FocusInput`, `FocusButton`, `FocusItems` and `ScrollIntoView` are forwarded, and a `click` action exists. Enter now works in 14 crease components (command, combobox, select, …).
+- the original UI library's `ClickItem`, `FocusInput`, `FocusButton`, `FocusItems` and `ScrollIntoView` are forwarded, and a `click` action exists. Enter now works in 14 crease components (command, combobox, select, …).
 - Event handlers run in a throwaway builder frame: crease menus' key handlers build markup, and failed at event time on a server. The compatibility check's new keyboard pass found this; menu arrow keys in five components were affected.
 - The test helper `serve` provides a program's services; `openPage` keeps the visitor cookie next to a sign-in cookie.
 
@@ -692,7 +649,7 @@ All numbers: Dispatch board, production mode, 1 change/s, presence every 2 s, on
 
 | Lever | Effect |
 |---|---|
-| No stack capture while views render in production (Foldkit's `captureCallSite`) | render −14%, CPU −18% |
+| No stack capture while views render in production (the original renderer's `captureCallSite`) | render −14%, CPU −18% |
 | `memoizeLast` for Messages of shared feeds | not measurable at Dispatch's size; kept for larger payloads |
 | `Program.snapshotDeps`: snapshot only the session's own state (and its intake position) | CPU −7% |
 | `region({ shared: true })`: rows and the activity feed render once per change for all sessions | render −10% |
@@ -721,7 +678,7 @@ All numbers: Dispatch board, production mode, 1 change/s, presence every 2 s, on
 **Next for performance** (details in [performance.md](performance.md#levers-not-yet-tried)):
 - the run on server hardware;
 - a leaner per-connection pipeline;
-- dropping Foldkit's `renderToString` frame for views without Submodels (its validation stub still costs about 3% in parse5);
+- dropping the original renderer's `renderToString` frame for views without Submodels (its validation stub still costs about 3% in parse5);
 - compression (experiment 4).
 
 ### Experiment 5: correctness proof (2026-10-26)
@@ -772,4 +729,4 @@ All numbers: Dispatch board, production mode, 1 change/s, presence every 2 s, on
 ### Decisions after experiments 1–3
 
 - **Extraction can start.** None of the three results changes the architecture. Experiment 1 adds region patches and multi-core to the plan rather than invalidating anything.
-- **Before 0.1:** upload support; the Foldkit upstream asks (serializer, `captureCallSite`, Dom service). Region patches, auth in Flags and CSP with a nonce are done (see the results above).
+- **Before 0.1:** upload support; the old upstream asks (serializer, `captureCallSite`, Dom service). Region patches, auth in Flags and CSP with a nonce are done (see the results above).

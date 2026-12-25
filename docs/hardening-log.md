@@ -19,16 +19,15 @@ Everything run to verify the local effects, forwarded replies, navigation, prefe
 | `npm create hyper-effect` outside the monorepo | `npm run check:create` (CI job `create`) | packed create-hyper-effect + packed core in an empty temp directory: install, typecheck, 4 tests, CSS build pass; agent skill copied |
 | Release, dry run | `changeset version` then `check:pack` and `tools/build/publish.mjs --dry-run` on a copy | all three at `0.1.0-alpha.0` on the `alpha` dist-tag, public; core 49 files, island 13, create-hyper-effect 28 |
 | creaseui copies against creaseui `cb5c9172` | `npm run check:crease` | 40 copies, 35 identical, 5 recorded differences |
-| Against the latest Foldkit, Foldkit UI and Effect | `.github/workflows/upstream.yml` (weekly, `node tools/upstream/use-latest-foldkit.mjs`) | typecheck, tests, pack; on Foldkit 0.170.0 / Effect 4.1.2 all pass |
 
 ## Browser (Chromium, Playwright)
 
 | What | Command | Result |
 |---|---|---|
 | Linear clone, development secrets | `apps/linear-clone: npm run check` | 53/53 |
-| Linear clone, `NODE_ENV=production` with real secrets (Foldkit 0.170, Effect 4.1.2) | same | 53/53 |
+| Linear clone, `NODE_ENV=production` with real secrets (Effect 4.1.2) | same | 53/53 |
 | Starter, `NODE_ENV=production` with real secrets | `apps/starter: npm run check` | 11/11 |
-| Dispatch, development (Foldkit 0.170, Effect 4.1.2) | `npm run check:dispatch`, `npm run check:browser` | 24/24, inputs pass |
+| Dispatch, development (Effect 4.1.2) | `npm run check:dispatch`, `npm run check:browser` | 24/24, inputs pass |
 | New checks in the Linear script | local `j`/`k` selection; styled shortcuts dialog (`?`): focus inside, background `inert`, Escape closes, focus returns; sidebar navigation in the same session; back button | pass |
 | End-to-end pass at 80 ms RTT (production mode, Chromium) | manual, testing agent | Found and fixed: Back from an issue page reused the cached list document and its session, so shortcuts were dropped (now `Cache-Control: no-store`, plus a reload on a back/forward-cache restore); Escape left focus on the body when the opening render had already moved focus into the dialog. Passed: local selection 0.7–1.5 ms, pickers target the new selection, styled dialog trap/inert/scroll lock, cross-tab updates while the dialog is open, sidebar navigation and history, Ctrl/middle-click, prefetch (issue opened in 47 ms), production secret guards. Holding J moves once (key repeat is ignored). |
 
@@ -51,4 +50,3 @@ The loops differ in what they time (event to morph, click to settled page), so c
 - Safari and mobile browsers (no WebKit on the test machine).
 - Redis as snapshot store, Caddy, HTTP/3, a real wide-area network, server hardware.
 - The admin, Dispatch, restart, cluster and Postgres multi-node checks were not re-run for this work; CI runs the Linear clone and starter checks.
-- `check:compat` still treats forwarded Commands with replies as skipped (see [design-latency.md](design-latency.md) section 4).

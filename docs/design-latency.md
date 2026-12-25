@@ -49,7 +49,7 @@ The Linear clone's `J`/`K`/arrow keys use `select` within `#issue-list`. The bro
 
 ## 3. Navigation within a session (implemented)
 
-Following Foldkit's application programs (`onUrlChange`):
+Following the original renderer's application programs (`onUrlChange`):
 - **One Program, several paths:** `Hyper.layer(program, { path, paths, ... })`. The Linear clone serves `/team/:team`, `/my-issues` and `/issues` from one `issues` Program.
 - **`Program.onUrlChange(request)`** turns the matched `PageRequest` into a Message (`ChangedUrl` in the clone), or fails with `PageNotFound` / `PageRedirect`, which become a page load.
 - **Links:** a same-origin link that matches one of the page's paths is taken on `mousedown`, posted to the session's `/nav` endpoint and pushed with `history.pushState`. Modified clicks, middle clicks, downloads, other targets and external links stay with the browser.
@@ -61,11 +61,9 @@ Following Foldkit's application programs (`onUrlChange`):
 
 ## 4. Forwarded Commands that report back (implemented)
 
-A forwarding entry may name its replies: `{ action, replies: { ok, failed? } }`. The page performs the action and posts the reply; the server looks it up, lifts it through the Command's `mapMessage` chain and dispatches the root Message. `foldkitUiCommands` maps Foldkit UI's `ShowDialog`, `CloseDialog` and `ReleaseDialogResources`, so crease's styled dialog runs with its update on the server.
 
 The dialog runtime in the page script gives the styled markup what a modal needs: focus moves in and is trapped, Escape cancels, the rest of the page is `inert`, scroll is locked, focus returns on close, and a morph never closes an open dialog. The Linear clone's `?` opens the crease keyboard-shortcuts dialog this way.
 
-Still to do: the compatibility check (`check:compat`) does not count a forwarded Command with replies as working yet, so sheet, drawer, alert-dialog and command-in-dialog are still listed as browser-only there.
 
 ## 5. Optimistic changes (open)
 
@@ -75,14 +73,14 @@ For data changes, an optional optimistic hint: the binding names what the browse
 
 The local effects cover open/close, focus and selection. They do not cover components whose screen state is richer: the Linear picker (its items depend on the issue and its filter runs on the server, so opening it is a round trip), a combobox, a date picker, a slider.
 
-The longer-term answer is to run those crease Submodels in the browser with the same Foldkit code, and send only their OutMessages to the server:
+The longer-term answer is to run those crease Submodels in the browser with the same the original renderer code, and send only their OutMessages to the server:
 - the server renders the component as today, with its Model encoded in the page;
 - the browser hydrates that one Submodel and runs its update and view locally, with zero latency for everything inside it;
 - its OutMessages (`ChoseItem`, `Closed`, ...) are posted as Messages of the page, which is where data changes happen;
 - the page's Model keeps the Submodel's last reported state, so a restore re-renders it.
 
-This keeps the Elm architecture intact (one update per Submodel, Messages as facts) and removes the second "language" that local effects are. It is an island whose Model starts on the server, and it needs from Foldkit:
+This keeps the Elm architecture intact (one update per Submodel, Messages as facts) and removes the second "language" that local effects are. It is an island whose Model starts on the server, and it needs from the original renderer:
 - a public way to hydrate one Submodel from server-rendered markup and an encoded Model;
 - a stable boundary for OutMessages leaving a browser-run Submodel.
 
-Until Foldkit offers those, local effects are the narrow, tested way to keep screen-only state off the network.
+Until the original renderer offers those, local effects are the narrow, tested way to keep screen-only state off the network.

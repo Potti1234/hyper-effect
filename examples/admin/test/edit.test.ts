@@ -136,7 +136,7 @@ describe('product editor: view (HtmlScene)', () => {
         .toBeAbsent()
         .expect(imageFile)
         .toBeAbsent()
-        // Foldkit set readOnly as a DOM property; Effect UI renders the attribute.
+        // Effect UI renders readOnly as an attribute.
         .expect(HtmlLocator.label('Name'))
         .toHaveAttribute('readonly')
     }).pipe(Effect.scoped),

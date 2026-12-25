@@ -69,7 +69,7 @@ Everything we need lives in `effect/unstable/*` after the v4 package consolidati
 |---|---|---|---|
 | **JSX** (custom `jsxImportSource`) | ✅ full, via `JSX.IntrinsicElements` | ❌ every JSX expression has the single type `JSX.Element`, so child component types are lost | Free: tsc, every editor |
 | **Tagged template** (`html\`…\``) | ❌ (needs a TS plugin like lit-analyzer) | ✅ the same trick as Effect's `Template` | Weak |
-| **Function DSL** (`h.div(attrs, children)`, as in Elm/Foldkit) | ✅ | ✅ (union of children's E/R) | Fine, but verbose for markup-heavy pages |
+| **Function DSL** (`h.div(attrs, children)`, as in Elm) | ✅ | ✅ (union of children's E/R) | Fine, but verbose for markup-heavy pages |
 
 The **JSX limitation is fundamental**: TypeScript gives every JSX expression the type `JSX.Element`,
 whatever the factory returns. So `<UserCard/>` cannot carry `Effect<…, DbError, UserRepo>` up to the page.
@@ -152,7 +152,6 @@ return Datastar.sse(Stream.make(
 - Dev server: `bun --hot` / `node --watch`, plus a dev-only SSE endpoint that reloads the browser on rebuild (templ's proxy does the same).
 - Testing: views are pure functions, so you can snapshot `renderToString(<X/>)` and run handlers through `HttpRouter.toWebHandler` with `@effect/vitest`. A small `TestDatastar` helper can parse SSE responses back into typed events.
 - Observability is free: every render and handler is a span (`Effect.withSpan`), using the wide-event logging Effect already supports.
-- Islands for heavy interactivity: Foldkit has a `customElement` module. Mounting Foldkit custom elements inside hypermedia pages is a natural way to pair it with your existing Foldkit work.
 
 ## 4. Proposed package layout and roadmap
 
@@ -184,18 +183,13 @@ return Datastar.sse(Stream.make(
 ## 6. Decisions so far (2026-10-22)
 
 - **Client:** Datastar first.
-- **Architecture:** a server-side Elm-architecture runtime, as in Foldkit. Model, Message, pure update/view, Commands and Subscriptions run on the server. Datastar is the terminal: Messages arrive via `@post`, and the view goes back as a full-page morph over SSE.
+- **Architecture:** a server-side Elm-architecture runtime. Model, Message, pure update/view, Commands and Subscriptions run on the server. Datastar is the terminal: Messages arrive via `@post`, and the view goes back as a full-page morph over SSE.
 - **Model location: option C.** Every page first renders as plain SSR of `view(init(flags))`. A long-lived SSE connection then hosts a session runtime (fiber plus `SubscriptionRef<Model>`). `@post`s dispatch Messages and return 204. On reconnect the session re-inits from flags and sends a full morph.
-- **Views: Foldkit style** (`h.div([attrs], [children])`), not JSX. This supersedes the JSX recommendation in §3.1.
+- **Views: the original renderer style** (`h.div([attrs], [children])`), not JSX. This supersedes the JSX recommendation in §3.1.
   - JSX would not let us reuse React components. Their behavior lives in hooks and the React runtime, and their handlers are closures.
-- **Reuse Foldkit's view layer instead of writing our own.** Verified in foldkit 0.165:
-  - `foldkit/experimental/server` ships `renderToString`/`serializeHtml` (escaping, skips event handlers) and SSR plus hydration.
-  - `view(model, h: HtmlBuilder<Message>)` takes an injected builder.
-  - `Attribute<Message>` is a `Data.TaggedEnum`, so `OnClick(msg)` is plain data until an element is built.
-  - hyper-effect can therefore provide an `HtmlBuilder` whose element constructors turn `On*` attributes into Datastar `data-on:*` attributes. Everything else is reused.
 - **crease/ui:**
   - Stateless components take `h: HtmlBuilder<Msg>` as a parameter, so they should render on the server unchanged. The catalog has 94 stateless and 27 stateful components.
-  - Stateful components that use `Mount` (positioning, focus) are browser-only. They become Foldkit islands, native HTML (`popover`, `<dialog>`, `<details>`), or signal-driven variants.
+  - Stateful components that use `Mount` (positioning, focus) are browser-only. They become the original renderer islands, native HTML (`popover`, `<dialog>`, `<details>`), or signal-driven variants.
 
 ## 7. Spike results (2026-10-22)
 
@@ -210,7 +204,7 @@ Two Datastar defaults needed handling:
 
 ## 8. Dispatch demo and the closed gaps (2026-10-22)
 
-See `README.md`. A two-page app (board plus incident details) uses shared live state, presence, Schema-validated forms, a crease toggle-group as a server-side Submodel, and the crease MapLibre map as a Foldkit island.
+See `README.md`. A two-page app (board plus incident details) uses shared live state, presence, Schema-validated forms, a crease toggle-group as a server-side Submodel, and the crease MapLibre map as a browser island.
 
 Verified by:
 - 23 vitest tests;
@@ -223,7 +217,7 @@ What the browser tests forced into the framework:
 - never cancelling requests;
 - handler tables kept for 30 s instead of only the last render;
 - connection state as a Message (presence followed sessions instead of tabs);
-- islands mounted inside a `data-ignore-morph` wrapper (Foldkit replaces its container);
+- islands mounted inside a `data-ignore-morph` wrapper (the original renderer replaces its container);
 - browser-only Commands of server Submodels reported once instead of erroring.
 
 crease/ui: the `crease-theme` registry item now ships its `@layer base` (`registry/theme/registry.json` in the crease repo, uncommitted).

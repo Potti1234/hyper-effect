@@ -260,7 +260,7 @@ The attack suites run in `npm test`:
 
 ## Performance
 
-Every open page renders on every change it depends on, so cost grows with pages × changes. The measurements in [docs/performance.md](performance.md) were taken on the Foldkit version and have not been repeated on Effect UI. What is in place:
+Every open page renders on every change it depends on, so cost grows with pages × changes. The measurements in [docs/performance.md](performance.md) were taken on the original implementation and have not been repeated on Effect UI. What is in place:
 - each change sends only the parts of the page that changed (morphs per element, attribute lists);
 - several cores: a router sends each session's requests to the worker named in its id (`Options.node`, `nodeOfPath`);
 - `memoizeLast`: Messages built once per change of a shared feed, not once per session;
@@ -270,7 +270,7 @@ Every open page renders on every change it depends on, so cost grows with pages 
 ## Known limits
 
 - **Restoring a session can run initialization commands again.** `Renderer.hydrate` restores Models and runs commands from `init`. Make those commands safe to repeat and use snapshots from the same build.
-- **Snapshots hold every Model.** The Foldkit version could snapshot a chosen part of a page's state; now a session's whole Model is written after each change.
+- **Snapshots hold every Model.** Each change writes the session's whole Model.
 - **Every Mount result is a post.** A Mount that reports often (a map's `moveend`) posts each time, even when the page ignores it. Map results the page doesn't need to `Component.noop`.
 - **A soft navigation to a page with another client bundle** starts a second client.
 - **Document shortcuts cannot cancel the browser's default.** The keydown reaches the session after the browser has acted. A key whose default must not happen goes on an element: `.on('keydown', handler, { preventDefault: true })`.

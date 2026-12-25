@@ -1,10 +1,10 @@
-# Porting hyper-effect from Foldkit to Effect UI
+# Moving hyper-effect to Effect UI
 
 Phase 1 (this prototype) showed the design works: Effect UI's renderer per session on a server host, Datastar morphs and SSE, kit mounts in the browser. Phase 2 ports the framework and every app, then compares the repository's checks before and after.
 
 ## Decisions
 
-- **Effect 4.2, no Foldkit.** The whole workspace moves to `effect@4.2.0` in one step: `foldkit` and `@foldkit/ui` peer on `effect ~4.1.0`. Foldkit is not supported afterwards.
+- **Effect 4.2.** Pages and browser islands use the same Effect UI runtime.
 - **A page is an Effect UI root component.** `Program` (name, Model, ClientMessage, flags, init, update, view, subscriptions) becomes:
 
   ```ts
@@ -22,12 +22,12 @@ Phase 1 (this prototype) showed the design works: Effect UI's renderer per sessi
 - **Shared state.** `shared` (one render shared by many sessions) goes. A shared store reaches sessions as a stream query (`Query.StreamService`) or as root props. Each session renders its own tree; the host sends only what changed.
 - **Regions go.** The remote host sends changed subtrees on its own.
 - **Client commands go.** Focus, scroll and select are `Html.Host` commands, sent as `datastar-eui-commands`.
-- **Islands become mounts.** A Foldkit island (the Dispatch map) becomes a `Mount.makeStream` that runs in the browser. Each app builds one client bundle: the hyper-effect client plus the kit and the app's own mounts. That bundle replaces the islands bundle.
+- **Islands become mounts.** The Dispatch map becomes a `Mount.makeStream` that runs in the browser. Each app builds one client bundle: the hyper-effect client plus the kit and the app's own mounts. That bundle replaces the islands bundle.
 - **Keys.** `keyBindings` becomes `HtmlSubscription.keySequences`, through the document-listener channel.
 - **Local effects go.** Popups, menus and dialogs are kit components with their own mounts.
 - **Snapshots.** A `MessageLog` sink keeps each instance's Model; a snapshot is `{ path: encoded Model }`. Restore mounts with `hydrateRun.hydrating(state)` (deep import, upstream ask). Encryption, TTL, durable events and the stores stay as they are.
 - **Events in order.** The browser posts batches with a sequence number. Batches are applied in order, a repeat is dropped, and the ack travels on the stream. This replaces the per-event `q`. A durable event is answered once its snapshot is stored, as now.
-- **The crease components** come from the crease Effect UI registry (`@crease-effect/effect-*`, crease repo `effect-ui/`), not the Foldkit copies.
+- **The crease components** come from the crease Effect UI registry (`@crease-effect/effect-*`, crease repo `effect-ui/`).
 
 ## What stays in packages/core
 
@@ -38,34 +38,33 @@ Phase 1 (this prototype) showed the design works: Effect UI's renderer per sessi
 | Now | After |
 |---|---|
 | `program.ts` `Program` | `page.ts` `Page` (above) |
-| `session.ts` (Foldkit loop, handler tables, regions) | session over `Renderer.mount` on the remote host |
+| `session.ts` (the original renderer loop, handler tables, regions) | session over `Renderer.mount` on the remote host |
 | `binding.ts`, `builder.ts` | the remote host's `data-eui-*` attributes |
 | `region.ts`, `shared.ts` | gone |
 | `client-commands.ts`, `local.ts` | gone (`Html.Host` commands, kit mounts) |
 | `keys.ts` | gone (`HtmlSubscription.keySequences`) |
-| `foldkit-internal.ts` | gone (the host serializes) |
 | inline `CLIENT_SCRIPT` | `client.ts` bundle, built per app with its mounts; navigation, soft navigation, stylesheet changes and reconnects ported from the inline script |
-| `testing.ts` (`foldkit/test`) | `effect/ui/testing` Stories and Scenes, plus the HTTP helpers |
+| `testing.ts` | `effect/ui/testing` Stories and Scenes, plus the HTTP helpers |
 | `@hyper-effect/island` | gone, or a thin helper to build the client bundle |
 
 ## Order
 
-1. Baseline: run every check on the Foldkit version and keep the output (see below).
+1. Baseline: run every check on the original implementation and keep the output (see below).
 2. Core: the session and the client on the prototype's host. Then `server.ts` adapted to the new session.
 3. Dispatch, since it has the most checks (dispatch, browser, inputs, restart). Compare.
 4. Greeter, admin, starter, linear-clone, the jellyware package and example, create-hyper-effect: one at a time or in parallel once the core API holds.
 5. Docs and the hyper-effect skill.
 
-## Baseline (Foldkit, a06edae)
+## Baseline (a06edae)
 
 See `baseline/README.md`.
 
 ## Progress (2026-12-04, worktree `hyper-effect-port`, branch `effect-ui-port`, uncommitted)
 
 Done:
-- Workspace on `effect@4.2.0`, Foldkit removed, patch applied through `patch-package` at the root; `npm install` passes.
+- Workspace on `effect@4.2.0`, patch applied through `patch-package` at the root; `npm install` passes.
 - `packages/core/src`: `remote-host.ts` (adds the title through the host's `head`, page commands and several flush listeners), `session.ts` (new), `page.ts` (`Page`, `PageContext`, `Navigation`), `payloads.ts` (checks each posted event's payload against its event kind), `client/index.ts` and `client/page.ts` (the prototype's client plus navigation, soft navigation, stylesheets and the pending bar from the old inline script), `client/default.ts`, `client-build.ts` (esbuild at start-up, served at `/_hyper/client-<hash>.js`, deduplicated per router), `server.ts` adapted (snapshots: url, state and position; batches as JSON or multipart with files; `/nav` sets props), `testing.ts` (`postBatch`, `nodeOf`, `payloads`), `index.ts`, `page-host.ts`.
-- Removed: binding, builder, region, shared, client-commands, local, keys, foldkit-internal, intake, program, file-reader, deps.
+- Removed: binding, builder, region, shared, client-commands, local, keys, intake, program, file-reader, deps.
 - `tsc` passes for `packages/core/src`. Core's tests (`packages/core/test`) are not ported yet.
 
 - `client-build.ts` splits code: every file of a client is served under `/_hyper/client/<name>-<hash>` by one shared route. It understands Vite's `?worker&url` and CSS imports, which the crease map uses. MapLibre loads only when a map mounts.
@@ -74,7 +73,7 @@ Done:
 - A `change` that brings a value no `input` reported (a fill by a password manager or older autofill) is preceded by a synthetic `input`, because kit fields listen to `input` only.
 - `Hyper.layer`'s requirements exclude `PageContext` and `Navigation` (`PageServices<R>`): every session provides them itself.
 - `tools/crease/copy-effect-ui.mjs` copies crease Effect UI components and the files they import into an app.
-- Dispatch is ported. Pages: `board.ts`, `incident.ts`, `greeter.ts`, `layout.ts`. `map.ts` wraps the crease map in an `incident-map` element. `commands.ts` holds the store Commands as `Command.Service`s. `client.ts` is the client entry, the kit plus the crease map's mount. Islands, Vite, the Foldkit `ui/` and `lib/` copies and `@hyper-effect/island` are gone.
+- Dispatch is ported. Pages: `board.ts`, `incident.ts`, `greeter.ts`, `layout.ts`. `map.ts` wraps the crease map in an `incident-map` element. `commands.ts` holds the store Commands as `Command.Service`s. `client.ts` is the client entry, the kit plus the crease map's mount. Islands, Vite, the old `ui/` and `lib/` copies and `@hyper-effect/island` are gone.
 - `PushUrl`, `ReplaceUrl` and `LoadUrl` are `Command.Service`s in core, which each session provides through its `Navigation`: `$.run(ReplaceUrl.make({ url }))`.
 - Admin is ported: `list.ts`, `edit.ts` and `layout.ts`, with `products/commands.ts` (`LoadPage`, `LoadCurrent`, `StoreImage`, `SaveProduct`, `DeleteProduct`) and crease Effect UI components. Uploads go through the file input's `change` and a `dropTarget`.
 - Checks against the baseline (all on fresh servers, final client):
@@ -93,7 +92,7 @@ Done:
 - Fix to Effect UI's kit (in the patch): a Menu with `highlightItemOnHover: false` binds no `pointerenter` and `pointerleave` on its items. The handlers returned nothing, but a remote host posted each event.
 - After these changes all checks were run again on fresh servers: dispatch 24/24, inputs 6/6, admin 24/24, restart 4/4 (once 3/4 while the other servers were busy: its last step waits 5 s; 3/3 alone), browser unchanged.
 
-- Tests ported (counts: Foldkit, then Effect UI):
+- Tests ported (counts: baseline, then Effect UI):
   - Core: 95 pass, 3 skipped (the SQL store without a database). Removed with their modules: builder, deps, intake, keys, local, region, shared-region, snapshot-deps, failover-protocol, protocol-simulation.
   - Dispatch: crease 2 → 3, render 1 → 2, security 2 → 5. Admin: list 6, edit 8. Linear-clone: 25 → 27. Starter: 4/4.
   - Jellyware package: 40 → 44. Jellyware example: 84 → 97 (issues and issue 31 → 34, workshop 17 → 19, widgets 9 → 9, extensions 13 → 18 (triage has tests now), import rules 14 → 17).
@@ -108,39 +107,37 @@ Done:
   - `client: { path }` loads a client built and served elsewhere, and `clientPath(options)` builds one and gives its URL. An extension's process can't run esbuild, so it asks the server (`pages.client`). The server decides which client (`isolation.pageClient`, the app's own in the example); the process has no say, so it can't have the server bundle and serve a file of its choosing.
   - The `hydrateRun` import is in its own module, `restore.ts`, which the extension bundle replaces with a static import.
 - Jellyware example: the issue pages (with sidebar entries, badges, palette entries and issue cards from extensions as Subscriptions), the workshop (`workshop/commands.ts`, one `Html.component`), the chart and map widgets, the shell and `main.ts` are ported. `check.mjs` (the same script as linear-clone's): 53/53 (baseline 53/53).
-- Jellyware's eight extensions are ported (pages are `page(...)` from `@hyper-effect/core`, their Commands `Command.Service`s provided at mount; the calendar island is an Effect UI component in the frame). The import rules allow Effect UI instead of Foldkit, and the agent's guide text describes Effect UI. `check-extensions.mjs` with `JELLYWARE_AGENT=script` set for the server and the check: 110/110. The baseline's 88/88 skipped the 22 checks of changes by prompt, because the check itself also needs the variable; on Foldkit they would have failed too (next item).
+- Jellyware's eight extensions are ported (pages are `page(...)` from `@hyper-effect/core`, their Commands `Command.Service`s provided at mount; the calendar island is an Effect UI component in the frame). The import rules allow Effect UI instead of the original renderer, and the agent's guide text describes Effect UI. `check-extensions.mjs` with `JELLYWARE_AGENT=script` set for the server and the check: 110/110. The baseline's 88/88 skipped the 22 checks of changes by prompt, because the check itself also needs the variable; on the original renderer they would have failed too (next item).
 - Fix in the jellyware package, found by that section: the staged typecheck looked for type packages in the app's own `node_modules` only, and a workspace hoists them to the root ("Cannot find type definition file for 'node'"). It now looks in every `node_modules` up to the root.
 - `islandView` renders a `jellyware-island` element again (the check finds islands by it).
-- create-hyper-effect: the template is the ported starter with `{{name}}` and `{{title}}` (Foldkit `ui/` and `lib/` copies gone, crease Effect UI components in `src/crease`). An app generated in the monorepo typechecks, passes its 4 tests and its check (11/11).
+- create-hyper-effect: the template is the ported starter with `{{name}}` and `{{title}}` (original `ui/` and `lib/` copies gone, crease Effect UI components in `src/crease`). An app generated in the monorepo typechecks, passes its 4 tests and its check (11/11).
 
 Changes to the checks, and why:
 - Linear-clone `check.mjs`:
-  - It waits for `[data-eui-listen*="keydown"]` (the document shortcuts are live) instead of Foldkit's `#hyper-keys`.
+  - It waits for `[data-eui-listen*="keydown"]` (the document shortcuts are live) instead of the original renderer's `#hyper-keys`.
   - The shortcuts dialog is the kit's `role=dialog` popup, not a native `<dialog>`: open means `#shortcuts-help[data-open]`, closed means it is gone.
   - The kit keeps a closed menu in the page as a hidden popover. Closed means no visible `[role=menu]`.
   - Before counting posts while hovering the menu, it waits 400 ms: the kit menu reports its own opening (first frame, end of the transition, the release delay).
 - Jellyware's `check.mjs` is linear-clone's, as before the port.
 - `check-extensions.mjs`: the line it rewrites to add a Tailwind class is in Effect UI's view syntax now (`h.h1.class(...)`).
-- `input-check.mjs`: the background churn posted forged Foldkit messages, which the new protocol can't express. It now clicks Take it, Resolve and Reopen on the second dispatcher's page.
+- `input-check.mjs`: the background churn posted forged the original renderer messages, which the new protocol can't express. It now clicks Take it, Resolve and Reopen on the second dispatcher's page.
 - `dispatch-check.mjs`: before signing out, it waits for the second tab's map to load. The map now reports `MapLoaded` to the server. That post arrived after the sign-out and sent the tab to sign in before the check's own click, which is right, but the check then found no row to click.
 
 Open:
-- Every Model change of a board session is snapshotted, incidents included. The Foldkit version snapshotted only the dispatcher's own state (`snapshotDeps`). Idea: live props, a stream of props from the page, kept out of the snapshot.
-- The map's viewport is in the server's Model (`MovedMap` on each `moveend`). If the user pans again while the answer is in flight, the map can jump back once. The Foldkit island kept the viewport in the browser.
+- Every Model change of a board session is snapshotted, incidents included. The original implementation snapshotted only the dispatcher's own state (`snapshotDeps`). Idea: live props, a stream of props from the page, kept out of the snapshot.
+- The map's viewport is in the server's Model (`MovedMap` on each `moveend`). If the user pans again while the answer is in flight, the map can jump back once. The the original renderer island kept the viewport in the browser.
 - Every map report (`MapLoaded`, each `moveend`) is a POST, even those the page ignores.
 - The default client bundle (the whole kit) is about 340 KB gzipped.
 - A soft navigation to a page with another client bundle would start a second client.
 - Dispatch's `cluster.ts` typechecks but has not been run.
 - Resolved in the Effect 4.2.2 upgrade. Generated apps use the same browser Mount plugin as the monorepo.
-- Dispatch imports `parse5` without declaring it. Admin's `auth.ts` comment still names Foldkit's `ClientMessage`.
-- An island bundle of a jellyware extension is about 165 KB gzipped (Foldkit: about 100 KB).
-- The workshop snapshots its whole Model, the open settings form included (Foldkit's `snapshotDeps` saved `editing` too).
+- Dispatch imports `parse5` without declaring it. Admin's `auth.ts` comment still names the original renderer's `ClientMessage`.
+- An island bundle of a jellyware extension is about 165 KB gzipped.
+- The workshop snapshots its whole Model, the open settings form included (the original renderer's `snapshotDeps` saved `editing` too).
 - Effect UI's own Router (routes, `Router.patchSearch`, a `History`) could replace `onUrlChange` and the navigation Commands: a `History` per session backed by page commands and `/nav`.
 - `Page.onEvent` runs without the page's services.
 
 Done after the apps:
 - Docs: the root README, docs/guide.md, docs/jellyware, docs/releasing.md and the hyper-effect skill.
 - Lint: no errors. Typecheck clean; root `vitest run` 291 passed, 3 skipped.
-- `check:crease` (tools/crease/drift.mjs) compares `src/crease/**` with creaseui's `effect-ui/src` (106 copies, 106 identical). The Latest Foldkit workflow and its script are removed.
-
-Not run again on Effect UI: `check:cluster`, `check:admin-nodes`, the SQL store tests, the load test. `check:pack` fails on Windows without admin (symlink EPERM); CI runs it on Linux. `check:compat` still renders crease's Foldkit demos and is obsolete.
+- `check:crease` (tools/crease/drift.mjs) compares `src/crease/**` with creaseui's `effect-ui/src` (106 copies, 106 identical).

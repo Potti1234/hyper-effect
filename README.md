@@ -66,7 +66,7 @@ Shortened from [`apps/starter`](apps/starter), the app `create-hyper-effect` gen
 | [`examples/dispatch`](examples/dispatch) | **Dispatch**: a live incident board for several dispatchers, with crease components, a MapLibre map, presence, restart survival and a multi-core router. |
 | [`examples/admin`](examples/admin) | **Catalog admin** — CRUD with roles, URL-synced search/filter/sort/pagination, image uploads, edit conflicts, in-memory or Postgres (LISTEN/NOTIFY). |
 | [`apps/starter`](apps/starter) | The template as generated. |
-| [`apps/linear-clone`](apps/linear-clone) | A Linear clone, first built by an agent from only the skill and template; its [`EXPERIMENT.md`](apps/linear-clone/EXPERIMENT.md) is the friction log (from the Foldkit version). |
+| [`apps/linear-clone`](apps/linear-clone) | A Linear clone, first built by an agent from only the skill and template; its [`EXPERIMENT.md`](apps/linear-clone/EXPERIMENT.md) is the friction log (from the original implementation). |
 | [`examples/jellyware`](examples/jellyware) | The Linear clone with extensions: pages, cards, badges, charts, maps and sandboxed islands added while it runs. |
 | [`tools`](tools) | Load and profile scripts, a cluster balancer and checks, nginx and a bad-network shaper, throwaway Postgres, copying crease components into an app. |
 | [`.claude/skills/hyper-effect`](.claude/skills/hyper-effect/SKILL.md) | Agent skill: architecture, rules, workflow, API map, patterns, pitfalls. |
@@ -98,21 +98,21 @@ Check artefacts (screenshots, logs, profiles) go to `output/`, which is git-igno
 ## Documentation
 
 - [Guide](docs/guide.md): how it fits together: sessions, events, Mounts, islands, uploads, keyboard, navigation, correctness mechanisms, security, known limits.
-- [Porting plan](prototypes/effect-ui/PORT-PLAN.md): the move from Foldkit to Effect UI, what changed and what is open.
-- [Roadmap](docs/roadmap.md): experiments, results and the path to 0.1 (written for the Foldkit version).
-- [Performance](docs/performance.md): method, measurements, profile, levers tried and open (measured on the Foldkit version).
+- [Porting plan](prototypes/effect-ui/PORT-PLAN.md): the move from the original renderer to Effect UI, what changed and what is open.
+- [Roadmap](docs/roadmap.md): experiments, results and the path to 0.1 (written for the original implementation).
+- [Performance](docs/performance.md): method, measurements, profile, levers tried and open (measured on the original implementation).
 - [Deployment](docs/deployment.md): production mode, proxies, HTTP/2, multiple nodes, Postgres.
-- History, from the Foldkit version: [design: latency](docs/design-latency.md), [hardening log](docs/hardening-log.md), [crease changes](docs/crease-changes.md), [crease journal](docs/crease-journal.md), [compatibility](docs/compatibility.md), [research notes](RESEARCH.md).
+- Earlier design notes include [design: latency](docs/design-latency.md), [hardening log](docs/hardening-log.md), [crease changes](docs/crease-changes.md), [crease journal](docs/crease-journal.md), [research notes](RESEARCH.md).
 
 ## Project status
 
 **Done:** pages as Effect UI components rendered on the server; crease's Effect UI components with their browser behaviour as Mounts; islands as Effect UI components in the browser; Schema-validated forms; live multi-user state and presence; ordered, exactly-once event batches, and sessions that survive a restart; uploads; URL-synced state and navigation within a page; keyboard shortcuts; prefetch without sessions; CSP, sealed snapshots, rate limits; extensions in their own processes; the app template and agent skill.
 
-**The move to Effect UI:** the Foldkit version's browser checks pass unchanged or with small, recorded adaptations (Dispatch 24/24, admin 24/24, inputs 6/6, restart 4/4, starter 11/11, linear-clone 53/53, jellyware 53/53 and its extensions 110/110). See [the porting plan](prototypes/effect-ui/PORT-PLAN.md).
+**The move to Effect UI:** the original implementation's browser checks pass unchanged or with small, recorded adaptations (Dispatch 24/24, admin 24/24, inputs 6/6, restart 4/4, starter 11/11, linear-clone 53/53, jellyware 53/53 and its extensions 110/110). See [the porting plan](prototypes/effect-ui/PORT-PLAN.md).
 
 **Still to rerun on Effect UI:** two admin processes on Postgres (`check:admin-nodes`), the SQL snapshot store's tests, and the load test.
 
-**Still open:** new performance measurements (the numbers in [performance](docs/performance.md) are from the Foldkit version); snapshots smaller than the whole Model; API freeze (see [releasing](docs/releasing.md)); Datastar without `'unsafe-eval'`. Not yet tested: Safari and mobile browsers, Caddy, HTTP/3, Redis, server hardware.
+**Still open:** new performance measurements (the numbers in [performance](docs/performance.md) are from the original implementation); snapshots smaller than the whole Model; API freeze (see [releasing](docs/releasing.md)); Datastar without `'unsafe-eval'`. Not yet tested: Safari and mobile browsers, Caddy, HTTP/3, Redis, server hardware.
 
 ## License
 

@@ -229,7 +229,7 @@ try {
 
   // Live list: a change on the issue page moves the row on the other person's list.
   await visit(grace.page, '/team/ENG')
-  // Shortcuts are off while typing in a field (Foldkit's keyBindings default).
+  // Shortcuts are off while typing in a field.
   await ada.page.locator('#comment-input').blur()
   await ada.page.keyboard.press('s')
   await until(ada.page, () => document.activeElement?.id === 'picker-input')
@@ -303,7 +303,7 @@ try {
 
   // ? opens the shortcuts dialog: a styled crease dialog on Effect UI's kit,
   // a role=dialog popup that is open while it has data-open and gone once
-  // closed (the Foldkit one was a native <dialog> with `open`).
+  // closed.
   await ada.page.focus('#layout-list')
   await ada.page.keyboard.press('Shift+?')
   check('? opens the styled shortcuts dialog with focus inside', await until(ada.page, () => document.querySelector('#shortcuts-help[data-open]') !== null && document.activeElement?.closest('#shortcuts-help') != null))
@@ -320,8 +320,7 @@ try {
 
   // The ⋯ menu (crease dropdown-menu, highlightItemOnHover: false): hover is
   // CSS. Choosing an item works with the pointer and keyboard. The
-  // kit keeps a closed menu in the page as a hidden popover (Foldkit removed
-  // it), so closed means no visible menu.
+  // kit keeps a closed menu in the page as a hidden popover, so closed means no visible menu.
   await visit(ada.page, `/issue/${toOpen}`)
   await ada.page.getByRole('button', { name: 'Issue actions' }).click()
   await ada.page.getByRole('menuitem', { name: 'Back to list' }).waitFor({ timeout: TIMEOUT })

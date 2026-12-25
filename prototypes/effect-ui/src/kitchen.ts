@@ -29,7 +29,7 @@ const Message = UiSchema.TaggedEnum({
   PressedEnter: {},
 })
 
-const FRAMEWORKS = ['Effect', 'Elm', 'Foldkit', 'Datastar', 'Phoenix LiveView', 'Hotwire'].map(label => ({
+const FRAMEWORKS = ['Effect', 'Elm', 'Datastar', 'Phoenix LiveView', 'Hotwire'].map(label => ({
   value: label,
   label,
 }))

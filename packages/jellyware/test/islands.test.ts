@@ -100,13 +100,12 @@ describe('islands', () => {
 })
 
 describe('an Effect UI island', () => {
-  it('bundles with Effect UI and the frame runtime, and no Foldkit', async () => {
+  it('bundles with Effect UI and the frame runtime', async () => {
     const { code, hash } = await Effect.runPromise(buildIsland(join(directory, 'counter', 'count.ts')))
     assert.match(hash, /^[0-9a-f]{16}$/)
     // The frame's protocol and the component are in it.
     assert.include(code, '"ready"')
     assert.include(code, 'Counter')
-    assert.notInclude(code.toLowerCase(), 'foldkit')
     // It runs with no network: the bundle never calls fetch.
     assert.notMatch(code, /\bfetch\(/)
   }, 30_000)

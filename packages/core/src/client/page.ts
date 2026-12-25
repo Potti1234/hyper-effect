@@ -1,7 +1,6 @@
 /* The page around the session: navigation within a session, soft
    navigation between pages, stylesheet changes, and what the server's
-   navigation answers ask for. Ported from the inline script of the Foldkit
-   version.
+   navigation answers ask for.
 
    The control element (`#hyper-control`) carries the session's endpoint,
    the paths the page serves (`data-hyper-paths`, when it has onUrlChange)

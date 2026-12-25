@@ -77,7 +77,7 @@ check('the board is served with a nonce-based Content-Security-Policy', /script-
 await a.page.locator('incident-map canvas.maplibregl-canvas').waitFor({ timeout: 15000 })
 await a.page.waitForFunction(() => document.querySelector('[data-slot="map"]')?.getAttribute('data-map-state') === 'ready', null, { timeout: 15000 }).catch(() => {})
 const mapState = await a.page.locator('[data-slot="map"]').getAttribute('data-map-state')
-check('map island boots (crease map + MapLibre in a Foldkit island)', mapState === 'ready', `state=${mapState}`)
+check('map island boots (crease map + MapLibre in an Effect UI island)', mapState === 'ready', `state=${mapState}`)
 
 // Tag the map canvas: if a morph ever rebuilt the island, the tag would vanish.
 await a.page.evaluate(() => {

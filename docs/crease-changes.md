@@ -92,7 +92,7 @@ textarea(
 )
 ```
 
-**Why last, not first:** an app that adds an attribute crease also sets (an ARIA label, a class) means it as an override. Foldkit merges `Class` attributes, so a class added here adds to crease's classes rather than replacing them.
+**Why last, not first:** an app that adds an attribute crease also sets (an ARIA label, a class) means it as an override. The original renderer merges `Class` attributes, so a class added here adds to crease's classes rather than replacing them.
 
 **Verified:**
 - In hyper-effect's template (`input`) and in the Linear clone (`input`, `textarea`);
@@ -102,7 +102,7 @@ textarea(
 
 **Problem.**
 - `dropdownMenu` binds `OnMouseEnter` on every item, which sends `ActivatedItem({ index })`, so the active item follows the pointer.
-- In a browser runtime that is a local update and free. When the menu's `update` runs on a server (hyper-effect renders Foldkit UI Submodels server-side), every item the pointer crosses is a request and a morph: dozens per second while moving through a menu, each a round trip.
+- In a browser runtime that is a local update and free. When the menu's `update` runs on a server (hyper-effect renders the original UI library Submodels server-side), every item the pointer crosses is a request and a morph: dozens per second while moving through a menu, each a round trip.
 - With 80 ms of network latency, the highlight trails the pointer visibly.
 
 **Change.** An optional `activateOnHover` prop, default `true` (unchanged behaviour). With `false`:
@@ -176,17 +176,6 @@ textarea(
 
 Option 1 is the smaller change and keeps today's API intact. The same pattern applies to `contextMenu`, `menubar` and any component whose key handler resolves item configs.
 
-## C4. Command palette, combobox, listbox, menu: Enter on a server (no crease change)
-
-**What looked like a crease problem:**
-- On a hyper-effect server, Enter in `command` (and in every component built on Foldkit UI's combobox, listbox or menu) selected nothing.
-- Foldkit UI commits a keyboard-chosen item with a `ClickItem` Command (`Dom.clickElement('#<id>-item-<index>')`), which needs a browser.
-- 14 crease components were affected, among them command, combobox, select, multi-selector, tokenizer, field, label, pagination and toolbar.
-
-**Fixed in hyper-effect:**
-- `ClickItem`, `ScrollIntoView`, `FocusInput`, `FocusButton` and `FocusItems` are now forwarded to the browser by Foldkit UI's id conventions (`packages/core/src/client-commands.ts`).
-- The compatibility check now also presses keys (ArrowDown, ArrowDown, Enter, Escape) and reports what happens; it found both this and C3's problem.
-- [`compatibility.md`](compatibility.md) is regenerated.
 
 **Still open, on hyper-effect's side:**
 - Dialogs (`ShowDialog`): `dialog`, `alert-dialog`, `sheet`, `drawer`, `command` in a dialog, `lightbox` and `mobile-nav` do not open as modals on a server.

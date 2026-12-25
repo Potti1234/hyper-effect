@@ -1,4 +1,4 @@
-# Baseline: the Foldkit version (a06edae), 2026-12-04
+# Baseline: the original implementation (a06edae), 2026-12-04
 
 Run on Windows 11, Node 24/26, one machine. Port 3000 is taken by another
 process on this machine, so the browser checks ran against servers on spare

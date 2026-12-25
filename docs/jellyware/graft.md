@@ -48,7 +48,7 @@ Stores are Effect services. An extension that requires `Tasks` waits until the `
 
 **Routes.** `Hyper.layer` registers its routes with `HttpRouter.use(router => router.add(...))`: the page path and four routes under `/_hyper/<name>/`. In `effect` 4.1.2 the router looks routes up per request (`dist/http/HttpRouter.js`, `asHttpEffect`, `router.find`), so a route added after the server starts is served. There is no call to remove a route, and adding the same method and path twice throws `Method 'GET' already declared for route` (`dist/http/FindMyWay/internal/router.js:187`). Mounting a page, unmounting it and mounting it again would throw. [design.md](design.md#1-a-page-host-in-core) describes the fix.
 
-**Code loading.** Compiling an extension, importing it again after a change, and keeping one copy of `effect` and `foldkit` across extensions. [design.md](design.md#3-loading-code) takes this from bb.
+**Code loading.** Compiling an extension, importing it again after a change, and keeping one copy of `effect` across extensions. [design.md](design.md#3-loading-code) takes this from bb.
 
 **Swapping a version.** One provider per key and realm means version N+1 of an extension cannot publish the same service keys while version N is still mounted. A swap either has a gap (unmount, then mount) or goes through a registry that allows two owners per id. [design.md](design.md#2-a-contributions-registry) uses the registry.
 

@@ -35,7 +35,6 @@
     "check:admin-nodes": "node tools/cluster/admin-nodes-check.mjs",
     "create": "node packages/create-hyper-effect/bin.mjs",
     "db:start": "bash tools/postgres/start.sh",
-    "check:compat": "node tools/compat/run.mjs ../crease output/compatibility.json && node tools/compat/report.mjs output/compatibility.json docs/compatibility.md",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --no-audit --no-fund",
     "release": "node tools/build/pack.mjs && node tools/build/publish.mjs",
