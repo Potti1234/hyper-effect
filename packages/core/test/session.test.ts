@@ -207,9 +207,26 @@ describe('updates', () => {
       h.div.children(
         h.button.attr('id', 'noted').on('click', Message.Noted()).children('note'),
         h.button.attr('id', 'bumped').on('click', Message.Bumped()).children('bump'),
-        h.p.children(String(count)),
+        h.p.attr('data-hyper-region', 'count').children(String(count)),
       ),
   })
+
+  it.live('targets the marked region on its first change and leaves siblings alone', () =>
+    Effect.gen(function* () {
+      const session = yield* Session.make(Counter, 'counter', { props: {}, request })
+      const html = session.html()
+      const count = nodeOf(html, /data-hyper-region="count"/)
+      const bumped = nodeOf(html, /id="bumped"/)
+      const patches: Array<Flush['patches'][number]> = []
+      session.onFlush(flush => patches.push(...flush.patches))
+      yield* session.receive({ i: 1, b: [click(bumped)] })
+      yield* Effect.sleep('50 millis')
+      assert.strictEqual(patches.length, 1)
+      assert.strictEqual(patches[0]?.selector, `[data-eui-n="${count}"]`)
+      assert.notInclude(patches[0]?.html ?? '', 'button')
+      yield* session.close
+    }),
+  )
 
   it.live('send no patch for a Message that leaves the Model unchanged', () =>
     Effect.gen(function* () {

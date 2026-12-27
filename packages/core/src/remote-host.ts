@@ -697,7 +697,9 @@ const attributeMap = (node: SElement, visit: Visit): Map<string, string> => {
   const props = browserProps(node)
   // Elements inside a mount always carry their id: the client keeps the
   // attributes the browser set on them (see client `mergePatch`).
-  const needsId = node.events !== undefined || props !== undefined || inMount(node)
+  // A declared region can receive a targeted patch on its first change,
+  // before the usual promotion of previously changed elements.
+  const needsId = node.events !== undefined || props !== undefined || node.attrs.has('data-hyper-region') || inMount(node)
   if (visit(node, needsId)) out.set('data-eui-n', String(node.id))
   if (ignoresMorph(node)) out.set('data-ignore-morph', '')
   if (node.events !== undefined) out.set('data-eui-on', onAttribute(node.events))

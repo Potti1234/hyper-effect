@@ -69,3 +69,7 @@ Event streams carry `X-Accel-Buffering: no`, so nginx and proxies that honour it
 Environment: with `NODE_ENV=production` a missing or short secret is an error instead of a development default.
 
 Tests: `test/` (vitest), against the crease-free fixture in `test/fixtures/greeter.ts`.
+
+## Localizing a first update
+
+Use `h.section.attr('data-hyper-region', 'results')` on a stable element surrounding frequently updated content. The server assigns a node ID on first render, so a change can target this region without resending unrelated ancestors. A counter or table can also carry the attribute directly. The value is descriptive and never becomes a selector. Mark the stable parent when a child can disappear. Unmarked elements still get promoted after their first change.
