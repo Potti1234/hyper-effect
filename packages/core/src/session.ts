@@ -24,6 +24,7 @@ export type State = Readonly<Record<string, unknown>>
 
 /** What a session needs to start: fresh, or from a snapshot. */
 export interface Start<Props> {
+  readonly sessionLog?: Effect.Effect<MessageLog.MessageLog, never, Scope.Scope> | undefined
   readonly props: Props
   readonly request: PageRequest
   /** A snapshot's state: every instance starts from its saved Model. */
@@ -121,6 +122,25 @@ const snapshotLog = (onChange: () => void) => {
 // Session
 // ---------------------------------------------------------------------------
 
+// The snapshot sink remains authoritative. Never let a failing diagnostic
+// observer break an update or interfere with restoring a session.
+const observe = (snapshots: MessageLog.MessageLog, observer: MessageLog.MessageLog): MessageLog.MessageLog => {
+  if (!observer.enabled) return snapshots
+  let active = true
+  return {
+    enabled: true,
+    record(entry) {
+      snapshots.record(entry)
+      if (!active) return
+      try {
+        observer.record(entry)
+      } catch {
+        active = false
+      }
+    },
+  }
+}
+
 /** After the microtasks and the renderer's scheduled work. */
 const settled = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
@@ -137,6 +157,12 @@ export const make = <Props, R>(
     const scope = Scope.makeUnsafe()
     let updateListener: (() => void) | undefined
     const snapshots = snapshotLog(() => updateListener?.())
+    const log = start.sessionLog === undefined
+      ? snapshots.log
+      : observe(snapshots.log, yield* start.sessionLog.pipe(
+          Scope.provide(scope),
+          Effect.catchDefect(() => Effect.succeed(MessageLog.noop)),
+        ))
     let request = start.request
     const connected = yield* SubscriptionRef.make(false)
     let isConnected = false
@@ -178,12 +204,13 @@ export const make = <Props, R>(
       Effect.provide(Renderer.layer(remote.host)),
       Effect.provideService(Html.Host, remote.htmlHost),
       Effect.provideService(HtmlSubscription.GlobalEvents, remote.globalEvents),
-      Effect.provideService(MessageLog.MessageLog, snapshots.log),
+      Effect.provideService(MessageLog.MessageLog, log),
       Effect.provideService(PageContext, context),
       Effect.provideService(Navigation, navigation),
       Effect.provide(navigationCommands(navigation)),
       Effect.provideService(Scope.Scope, scope),
       Effect.provide(services),
+      Effect.onExit(exit => Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void),
     )
 
     let position = start.position ?? 1

@@ -39,6 +39,9 @@ import { SessionIndex } from './session-index.ts'
 export type RequestContext = Pick<PageRequest, 'cookies' | 'headers' | 'visitorId'>
 
 export type Options<R = never> = Readonly<{
+  /** Optional Effect UI observer, acquired separately in each page session's
+   *  scope. Receives decoded application data. Only enable trusted observers. */
+  sessionLog?: Session.Start<unknown>['sessionLog']
   /** Path pattern of the page, such as `/incidents/:id`. Defaults to `/`. */
   path?: string
   /** More patterns the same page serves. With the page's
@@ -806,6 +809,7 @@ export const servedPage = <Props, R, Events>(
         program.props(request).pipe(
           Effect.flatMap(props =>
             Session.make(program.component, id, {
+              sessionLog: options.sessionLog,
               props,
               request,
               ...(restored === undefined ? {} : { state: restored.state, position: restored.position }),

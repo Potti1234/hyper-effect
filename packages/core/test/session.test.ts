@@ -36,6 +36,34 @@ const countOf = (html: string) => Number(html.match(/<span id="count"[^>]*>(-?\d
 const click = (n: number) => ({ n, e: 'click', p: payloads.click })
 
 describe('session runtime', () => {
+  it.live('isolates scoped observers from other sessions and snapshot restoration', () =>
+    Effect.gen(function* () {
+      let released = 0
+      const tags: string[] = []
+      const sessionLog = Effect.acquireRelease(
+        Effect.succeed({
+          enabled: true,
+          record: (entry: { readonly _tag: string }) => {
+            tags.push(entry._tag)
+            if (entry._tag === 'Update') throw new Error('Inspector stopped')
+          },
+        }),
+        () => Effect.sync(() => { released++ }),
+      )
+      const session = yield* fresh({ sessionLog })
+      const { increment } = nodes(session.html())
+      yield* session.receive({ i: 1, b: [click(increment), click(increment)] })
+      const saved = session.snapshot()
+      yield* session.close
+      assert.equal(released, 1)
+      assert.include(tags, 'Mounted')
+      assert.equal(tags.filter(tag => tag === 'Update').length, 1)
+      const restored = yield* fresh({ ...saved, sessionLog: Effect.die('Inspector unavailable') })
+      assert.equal(countOf(restored.html()), 2)
+      yield* restored.close
+    }),
+  )
+
   it.live('applies element events through update', () =>
     Effect.gen(function* () {
       const session = yield* fresh()
