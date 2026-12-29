@@ -43,6 +43,7 @@ export interface Batch {
 }
 
 export interface Session<Props> {
+  readonly documentLanguage?: string
   readonly id: string
   /** The whole root (listeners and container), for the page GET and a
       stream that connects. */

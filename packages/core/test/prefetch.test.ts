@@ -11,6 +11,21 @@ import * as Greeter from './fixtures/greeter'
 
 const prefetch = { 'sec-purpose': 'prefetch' }
 
+describe('document language', () => {
+  const localized = serve({ ...Greeter.named('german'), documentLanguage: () => 'de-de' })
+  const invalid = serve({ ...Greeter.named('invalid'), documentLanguage: () => 'de"><script>' })
+  afterAll(() => localized.dispose())
+  afterAll(() => invalid.dispose())
+
+  it('uses the same canonical language on first render and prefetch', async () => {
+    const first = await openPage(localized.handler)
+    assert.include(first.html, '<html lang="de-DE">')
+    const response = await localized.handler(new Request('http://localhost/', { headers: prefetch }))
+    assert.include(await response.text(), '<html lang="de-DE">')
+    assert.include((await openPage(invalid.handler)).html, '<html lang="en">')
+  })
+})
+
 describe('prefetch', () => {
   const server = serve(Greeter.named('prefetched'), { prefetch: ['/issue/*'] })
   afterAll(() => server.dispose())

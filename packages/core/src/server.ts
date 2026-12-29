@@ -801,6 +801,16 @@ export const servedPage = <Props, R, Events>(
           return entry
         })
 
+      const languageOf = (props: Props) => {
+        const tag = program.documentLanguage?.(props)
+        if (!tag) return 'en'
+        try {
+          return Intl.getCanonicalLocales(tag)[0] ?? 'en'
+        } catch {
+          return 'en'
+        }
+      }
+
       const sessionOf = (
         id: string,
         request: PageRequest,
@@ -814,7 +824,7 @@ export const servedPage = <Props, R, Events>(
               request,
               ...(restored === undefined ? {} : { state: restored.state, position: restored.position }),
               ...(program.onEvent === undefined ? {} : { onEvent: program.onEvent as never }),
-            }),
+            }).pipe(Effect.map(session => ({ ...session, documentLanguage: languageOf(props) }))),
           ),
           Effect.provideContext(services),
         )
@@ -828,7 +838,9 @@ export const servedPage = <Props, R, Events>(
       /** A prefetch: the page rendered once, without a session. */
       const preview = (request: PageRequest) =>
         program.props(request).pipe(
-          Effect.flatMap(props => Session.preview(program.component, props, request)),
+          Effect.flatMap(props => Session.preview(program.component, props, request).pipe(
+            Effect.map(rendered => ({ ...rendered, documentLanguage: languageOf(props) })),
+          )),
           Effect.provideContext(services),
         )
 
@@ -909,7 +921,7 @@ export const servedPage = <Props, R, Events>(
       })
 
       const page = (
-        rendered: Readonly<{ html: string; title: string }>,
+        rendered: Readonly<{ html: string; title: string; documentLanguage: string }>,
         id: string,
         url: URL,
         nonce: string,
@@ -921,7 +933,7 @@ export const servedPage = <Props, R, Events>(
             : ` integrity="${escapeAttribute(datastarIntegrity)}" crossorigin="anonymous"`
         return [
           '<!doctype html>',
-          '<html lang="en">',
+          `<html lang="${escapeAttribute(rendered.documentLanguage)}">`,
           '<head>',
           '<meta charset="utf-8">',
           '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -1042,7 +1054,7 @@ export const servedPage = <Props, R, Events>(
             // The page names a live session; a copy reloaded from the HTTP
             // cache (history navigation) would name a session that moved on.
             HttpServerResponse.html(
-              page({ html: entry.session.html(), title: entry.session.title() }, entry.session.id, url, nonce),
+              page({ html: entry.session.html(), title: entry.session.title(), documentLanguage: entry.session.documentLanguage ?? 'en' }, entry.session.id, url, nonce),
             ).pipe(
               HttpServerResponse.setHeaders({ ...securityHeaders(nonce), 'cache-control': 'no-store' }),
             ),

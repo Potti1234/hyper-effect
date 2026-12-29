@@ -51,6 +51,8 @@ export interface Page<Props, R = never, Events = unknown> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Model, Message and view types stay the component's own
   readonly component: Component.Members<string, Props, any, any, Events, R, any, any>
   readonly props: (request: PageRequest) => Effect.Effect<Props, PageNotFound | PageRedirect, R>
+  /** BCP 47 document language resolved from authenticated props, including prefetches. */
+  readonly documentLanguage?: (props: Props) => string | undefined
   readonly onUrlChange?: (
     request: PageRequest,
   ) => Effect.Effect<Props, PageNotFound | PageRedirect, R>
